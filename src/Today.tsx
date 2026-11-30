@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { COLUMN_NAMES, type Column, type ExerciseEvent, type Label, type Me, type Ticket } from '../shared/types.ts'
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { parseQuickAdd } from '../shared/quickadd.ts'
+import { COLUMN_NAMES, type Calendar, type Column, type ExerciseEvent, type Label, type Me, type Occurrence, type Project, type Ticket } from '../shared/types.ts'
 import { api } from './api.ts'
 import { Card } from './Board.tsx'
-import { localDate } from './hours.ts'
+import { EventModal } from './EventModal.tsx'
+import { hoursChanged, localDate } from './hours.ts'
 import { useKeys } from './keys.ts'
 import { TicketModal } from './TicketModal.tsx'
 
 /** The columns a card to work on is drawn from, most urgent first. */
 const OPEN: Column[] = ['p1', 'p2', 'p3', 'p4']
 
-/** The entry page: one card to work on now, and the training still to do. */
+/** The entry page: one card to work on now, the day's calendar, and the training still to do. */
 export function Today({ me }: { me: Me }) {
   const hour = new Date().getHours()
   const greeting = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
@@ -19,8 +21,20 @@ export function Today({ me }: { me: Me }) {
         {greeting}, {me.name.split(' ')[0]}.
       </h1>
       <div className="today-grid">
-        <NextCard me={me} />
-        {me.exercisesConfigured && <Training />}
+        {me.exercisesConfigured ? (
+          <>
+            <div className="today-col">
+              <NextCard me={me} />
+              <DayCalendar />
+            </div>
+            <Training />
+          </>
+        ) : (
+          <>
+            <NextCard me={me} />
+            <DayCalendar />
+          </>
+        )}
       </div>
     </div>
   )
@@ -124,6 +138,131 @@ function NextCard({ me }: { me: Me }) {
 }
 
 const DAY = 86400_000
+
+/** HH.MM of an instant in the browser's zone. */
+function clock(d: Date): string {
+  return `${String(d.getHours()).padStart(2, '0')}.${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+/**
+ * Today's events from the selected calendars, and a line to add one: `12.00 Text` for an hour,
+ * or `12.00-12.30 Text`. It goes to the calendar new events last went to, or the primary one.
+ */
+function DayCalendar() {
+  const [events, setEvents] = useState<Occurrence[] | null>(null)
+  const [calendars, setCalendars] = useState<Calendar[]>([])
+  const [projects, setProjects] = useState<Project[]>([])
+  const [open, setOpen] = useState<Occurrence | null>(null)
+  const [line, setLine] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
+  const today = localDate(new Date(now))
+  const dayStart = useMemo(() => new Date(`${today}T00:00:00`), [today])
+  const dayEnd = useMemo(() => new Date(dayStart.getFullYear(), dayStart.getMonth(), dayStart.getDate() + 1), [dayStart])
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(t)
+  }, [])
+
+  const load = useCallback(
+    () => api.get<Occurrence[]>(`/api/events?start=${dayStart.toISOString()}&end=${dayEnd.toISOString()}`).then(setEvents, (e) => setError(e.message)),
+    [dayStart, dayEnd],
+  )
+  useEffect(() => {
+    load()
+    api.get<Calendar[]>('/api/calendars').then(setCalendars, () => {})
+    api.get<Project[]>('/api/projects').then(setProjects, () => {})
+  }, [load])
+
+  const calById = useMemo(() => new Map(calendars.map((c) => [c.id, c])), [calendars])
+  const writable = calendars.filter((c) => c.accessRole === 'owner' || c.accessRole === 'writer')
+  const remembered = Number(localStorage.getItem('planner.newCalendar'))
+  const target = writable.find((c) => c.id === remembered) ?? writable.find((c) => c.primary) ?? writable[0]
+
+  const list = useMemo(
+    () =>
+      [...(events ?? [])].sort((a, b) => (a.allDay === b.allDay ? Date.parse(a.allDay ? `${a.start}T00:00:00` : a.start) - Date.parse(b.allDay ? `${b.start}T00:00:00` : b.start) : a.allDay ? -1 : 1)),
+    [events],
+  )
+  const parsed = parseQuickAdd(line)
+
+  const add = async () => {
+    if (!parsed || !target) return
+    setBusy(true)
+    setError('')
+    try {
+      const at = (min: number) => new Date(dayStart.getFullYear(), dayStart.getMonth(), dayStart.getDate(), 0, min).toISOString()
+      await api.post('/api/events', { calendarId: target.id, title: parsed.title, start: at(parsed.start), end: at(parsed.end), allDay: false, projectId: null })
+      setLine('')
+      await load()
+      hoursChanged()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="today-sheet day-cal">
+      <header className="today-head">
+        <h2>Calendar</h2>
+        <span className="muted small">{dayStart.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+      </header>
+      {events === null && !error && <p className="muted">Loading…</p>}
+      {events !== null && list.length === 0 && <p className="empty">Nothing in the calendar today.</p>}
+      {list.length > 0 && (
+        <ul className="day-events">
+          {list.map((o) => {
+            const start = new Date(o.start)
+            const end = new Date(o.end)
+            const past = !o.allDay && end.getTime() <= now
+            const current = !o.allDay && start.getTime() <= now && end.getTime() > now
+            const when = o.allDay ? 'All day' : `${start < dayStart ? '…' : clock(start)}–${end > dayEnd ? '…' : clock(end)}`
+            return (
+              <li key={o.id}>
+                <button className={`day-event ${past ? 'past' : ''} ${current ? 'now' : ''}`} onClick={() => setOpen(o)} style={{ '--cal': calById.get(o.calendarId)?.color ?? '#4285f4' } as CSSProperties}>
+                  <span className="day-when">{when}</span>
+                  <span className="day-title">{o.title || '(no title)'}</span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      <form
+        className="quick-add"
+        onSubmit={(e) => {
+          e.preventDefault()
+          add()
+        }}
+      >
+        <input value={line} onChange={(e) => setLine(e.target.value)} placeholder="12.00 Lunch  or  12.00-12.30 Call" aria-label="Add an event today" disabled={busy || !target} />
+        <button type="submit" disabled={busy || !parsed || !target}>
+          Add
+        </button>
+      </form>
+      {line.trim() && !parsed && <p className="muted small">Start with a time: 12.00 Text, or 12.00-12.30 Text.</p>}
+      {target && line.trim() && parsed && <p className="muted small">Adds to {target.name}.</p>}
+      {error && <p className="error">{error}</p>}
+      {open && (
+        <EventModal
+          occ={open}
+          calendar={calById.get(open.calendarId)}
+          projects={projects}
+          onClose={() => setOpen(null)}
+          onChanged={() => {
+            setOpen(null)
+            load()
+            hoursChanged()
+          }}
+        />
+      )}
+    </section>
+  )
+}
 
 /** Monday of the week a date is in, as YYYY-MM-DD. */
 function mondayOf(d: Date): string {

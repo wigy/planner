@@ -60,9 +60,11 @@ the addresses in `PLANNER_ALLOWED_EMAILS` can log in.
 - Bookkeeping events have a dark left edge. The Bookkeeping calendar and Exercises are listed
   under *Special*, apart from the account calendars.
 - **Today** is the entry page: one card to work on, drawn at random from the most urgent
-  column that has any (*Another one* draws again from the same column), and, with an exercise
-  feed, the training of this week and the next: what is done this week, ticked, and what is
-  still to do.
+  column that has any (*Another one* draws again from the same column); the day's events from
+  the selected calendars, with a line to add one (`12.00 Lunch` lasts an hour, `12.00-12.30
+  Call` sets both ends; it goes to the calendar a new event last went to, or the primary one);
+  and, with an exercise feed, the training of this week and the next: what is done this week,
+  ticked, and what is still to do.
 - **Exercises**, when an exercise feed is configured: a read-only calendar of your workouts
   from [Rautaloki](https://github.com/wigy/rautaloki), fetched live and never stored. Done
   workouts are solid green on their day; the lifting still to do is one dashed bar per week,
