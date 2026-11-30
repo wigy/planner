@@ -63,8 +63,9 @@ the addresses in `PLANNER_ALLOWED_EMAILS` can log in.
   column that has any (*Another one* draws again from the same column); the day's events from
   the selected calendars, with a line to add one (`12.00 Lunch` lasts an hour, `12.00-12.30
   Call` sets both ends; it goes to the calendar a new event last went to, or the primary one);
-  and, with an exercise feed, the training of this week and the next: what is done this week,
-  ticked, and what is still to do.
+  with an exercise feed, the training of this week and the next: what is done this week,
+  ticked, and what is still to do; and, with a news digest configured, a few stories per
+  section, picked and summarised by a local model.
 - **Exercises**, when an exercise feed is configured: a read-only calendar of your workouts
   from [Rautaloki](https://github.com/wigy/rautaloki), fetched live and never stored. Done
   workouts are solid green on their day; the lifting still to do is one dashed bar per week,
@@ -106,6 +107,10 @@ lost on restart.
 | `NOTIFY_URL` | optional event log endpoint: each sync failure, conflict, archive run and login is POSTed there as `{source, level, text, title}` |
 | `PLANNER_POLL_SECONDS` | fallback poll interval (default 300) |
 | `EXERCISE_FEED_URL`, `EXERCISE_FEED_KEY` | optional: the exercise feed for the Exercises calendar, e.g. `http://rautaloki:8910/api/feed`, and the shared key it expects |
+| `OLLAMA_URL` | optional: an Ollama server, e.g. `http://ollama:11434`, which turns on the news digest |
+| `NEWS_FEEDS` | the news feeds file (default `<PLANNER_DATA>/news-feeds.json`); no file, no news |
+| `NEWS_MODEL`, `NEWS_EMBED_MODEL` | the models that pick and write the stories and that group them (default `qwen3.8:27b`, `bge-m3`) |
+| `NEWS_ITEMS`, `NEWS_REFRESH_HOURS` | stories per section (default 5), and how often the digest is rebuilt (default 3) |
 | `PORT`, `HOST` | default `8920`, `0.0.0.0` |
 
 Generate a key with `openssl rand -base64 32`.
@@ -128,6 +133,25 @@ otherwise both are ISO instants, as for a workout done through a timer. A missin
 means all-day.
 `status` is `done` or `planned`; planned events of kind `lift` with the same days are
 merged into one bar. Malformed events are dropped, and answers are cached for a minute.
+
+### News digest
+
+Today shows a few stories per section from RSS and Atom feeds, rebuilt in the background every
+few hours (`server/news.ts`). For each section the feeds are fetched and the items of the last
+36 hours kept; the items are embedded and grouped, so one story told by many outlets counts once
+and the number of outlets says how big it is; and the model picks the stories that matter most
+and writes a headline and a sentence for each, in English. A story picked in one section is not
+repeated in a later one. The page reads only the stored digest, so it never waits on the model.
+
+The feeds file is read at each rebuild. A feed is a URL, or a URL with the outlet's name to
+show (otherwise the feed's own title is used):
+
+```json
+[
+  { "name": "World", "feeds": ["https://news.example.com/world.rss"] },
+  { "name": "Tech", "feeds": [{ "url": "https://tech.example.com/feed", "name": "Example Tech" }] }
+]
+```
 
 ### Google Cloud setup
 

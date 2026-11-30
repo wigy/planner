@@ -15,6 +15,7 @@
 //            POST /api/events/:id/send {projectId, mode, occurrenceStart?, minutes?}
 //            POST /api/sync
 //            GET  /api/exercises?from=&to=     (YYYY-MM-DD; the Exercises feed, 404 if none)
+// News:      GET  /api/news                   (the stored digest; 404 if not configured)
 // Projects:  GET|POST /api/projects, PATCH /api/projects/:id, GET /api/hashtags/unknown
 // Reports:   GET  /api/reports/:month?project=&step=&mode=&apply=[&format=csv]
 //            GET  /api/reports/year/:year, PUT /api/locks/:month {locked}
@@ -22,7 +23,7 @@
 // Google:    POST /google/push                (push notifications)
 
 import { createHmac, randomBytes } from 'node:crypto'
-import { createReadStream, mkdirSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, normalize, resolve } from 'node:path'
@@ -37,6 +38,7 @@ import { Forbidden, Invalid, NotFound, statusOf, Unauthorized } from './errors.t
 import { authUrl, exchangeCode, GoogleError, type OAuthConfig } from './google.ts'
 import { fakeGoogle } from './dev-fake.ts'
 import { makeNotifier } from './notify.ts'
+import { buildDigest, ollama, parseSections, storedDigest, storeDigest } from './news.ts'
 import { autoBook } from './autobook.ts'
 import { createProject, listProjects, updateProject } from './projects.ts'
 import { checkMonth, dailyHours, report, reportCsv, setLock, yearSummary } from './reports.ts'
@@ -61,6 +63,12 @@ const oauth: OAuthConfig | null =
     : null
 const notify = makeNotifier(process.env.NOTIFY_URL)
 const exercises = process.env.EXERCISE_FEED_URL ? exerciseFeed({ url: process.env.EXERCISE_FEED_URL, key: process.env.EXERCISE_FEED_KEY ?? '' }) : null
+const newsFeeds = process.env.NEWS_FEEDS ?? join(dataDir, 'news-feeds.json')
+const newsModel = process.env.OLLAMA_URL
+  ? { ollamaUrl: process.env.OLLAMA_URL, model: process.env.NEWS_MODEL ?? 'qwen3.8:27b', embedModel: process.env.NEWS_EMBED_MODEL ?? 'bge-m3' }
+  : null
+const newsConfigured = () => !!newsModel && existsSync(newsFeeds)
+const newsEveryMs = Number(process.env.NEWS_REFRESH_HOURS ?? 3) * 3600_000
 const fake = process.env.PLANNER_FAKE_GOOGLE ? fakeGoogle(db, process.env.PLANNER_FAKE_GOOGLE) : null
 const ctx: Ctx = {
   db,
@@ -206,7 +214,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
 
   if (path === '/api/me' && method === 'GET') {
     const user = getUser(db, userId)!
-    const out: Me = { ...user, accounts: accountsOf(db, userId), others: allUsers(db).filter((u) => u.id !== userId), googleConfigured: !!oauth, exercisesConfigured: !!exercises }
+    const out: Me = { ...user, accounts: accountsOf(db, userId), others: allUsers(db).filter((u) => u.id !== userId), googleConfigured: !!oauth, exercisesConfigured: !!exercises, newsConfigured: newsConfigured() }
     return json(res, 200, out)
   }
 
@@ -312,6 +320,10 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     const to = url.searchParams.get('to') ?? ''
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || to <= from) throw new Invalid('from and to required')
     return json(res, 200, await exercises(getUser(db, userId)!.email, from, to))
+  }
+  if (path === '/api/news' && method === 'GET') {
+    if (!newsConfigured()) throw new NotFound()
+    return json(res, 200, storedDigest(db))
   }
   if (path === '/api/sync' && method === 'POST') {
     for (const a of accountsOf(db, userId)) await syncAccount(ctx, a.id)
@@ -450,6 +462,29 @@ function hourly() {
   }
 }
 
+let buildingNews = false
+let newsTriedAt = 0
+/** Rebuilds the news digest when the stored one is older than the refresh interval. A failed build is tried again after half an hour. */
+async function news() {
+  if (buildingNews || !newsModel || !existsSync(newsFeeds) || Date.now() - newsTriedAt < 30 * 60_000) return
+  const last = storedDigest(db)
+  if (last && Date.now() - Date.parse(last.builtAt) < newsEveryMs - 60_000) return
+  buildingNews = true
+  newsTriedAt = Date.now()
+  try {
+    const sections = parseSections(readFileSync(newsFeeds, 'utf8'))
+    const perSection = Number(process.env.NEWS_ITEMS ?? 5)
+    const started = Date.now()
+    const digest = await buildDigest({ ...newsModel, sections, perSection }, ollama(newsModel), fetch, Date.now(), (text) => notify('debug', text))
+    storeDigest(db, digest)
+    notify('debug', `News digest built in ${Math.round((Date.now() - started) / 1000)} s.`)
+  } catch (err) {
+    notify('info', `News digest failed: ${String(err)}`, 'News')
+  } finally {
+    buildingNews = false
+  }
+}
+
 server.listen(port, host, () => {
   console.log(new Date().toISOString(), `planner on http://${host}:${port}, public ${publicUrl}, Google ${oauth ? 'configured' : 'NOT configured'}, ${allowed.length} allowed addresses`)
   notify('debug', 'planner started.')
@@ -457,6 +492,8 @@ server.listen(port, host, () => {
   setInterval(hourly, 3600_000)
   setTimeout(poll, 5000)
   setInterval(poll, pollMs)
+  setTimeout(news, 30_000)
+  setInterval(news, 10 * 60_000)
 })
 
 for (const sig of ['SIGTERM', 'SIGINT'] as const) {

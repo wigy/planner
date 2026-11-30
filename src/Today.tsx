@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { parseQuickAdd } from '../shared/quickadd.ts'
-import { COLUMN_NAMES, type Calendar, type Column, type ExerciseEvent, type Label, type Me, type Occurrence, type Project, type Ticket } from '../shared/types.ts'
+import { COLUMN_NAMES, type Calendar, type Column, type ExerciseEvent, type Label, type Me, type NewsDigest, type Occurrence, type Project, type Ticket } from '../shared/types.ts'
 import { api } from './api.ts'
 import { Card } from './Board.tsx'
 import { EventModal } from './EventModal.tsx'
@@ -11,7 +11,7 @@ import { TicketModal } from './TicketModal.tsx'
 /** The columns a card to work on is drawn from, most urgent first. */
 const OPEN: Column[] = ['p1', 'p2', 'p3', 'p4']
 
-/** The entry page: one card to work on now, the day's calendar, and the training still to do. */
+/** The entry page: one card to work on now, the day's calendar, the training still to do, and the news. */
 export function Today({ me }: { me: Me }) {
   const hour = new Date().getHours()
   const greeting = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
@@ -36,7 +36,62 @@ export function Today({ me }: { me: Me }) {
           </>
         )}
       </div>
+      {me.newsConfigured && <News />}
     </div>
+  )
+}
+
+/** How long ago an instant was, roughly: "40 min", "3 h", "2 d". */
+function ago(iso: string, now: number): string {
+  const min = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000))
+  if (min < 60) return `${min} min ago`
+  if (min < 48 * 60) return `${Math.round(min / 60)} h ago`
+  return `${Math.round(min / 1440)} d ago`
+}
+
+/** The news digest, by section: built every few hours on the server by a local model. */
+function News() {
+  const [digest, setDigest] = useState<NewsDigest | null | undefined>(undefined)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    api.get<NewsDigest | null>('/api/news').then(setDigest, (e) => setError(e.message))
+  }, [])
+  const now = Date.now()
+  return (
+    <section className="today-sheet news">
+      <header className="today-head">
+        <h2>News</h2>
+        {digest && <span className="muted small">gathered {ago(digest.builtAt, now)}</span>}
+      </header>
+      {error && <p className="error">{error}</p>}
+      {digest === undefined && !error && <p className="muted">Loading…</p>}
+      {digest === null && <p className="empty">The first digest is still being written. It takes a few minutes.</p>}
+      {digest && (
+        <div className="news-sections">
+          {digest.sections.map((s) => (
+            <div key={s.name} className="news-section">
+              <h3>{s.name}</h3>
+              {s.items.length === 0 && <p className="muted small">Nothing from the feeds.</p>}
+              <ul>
+                {s.items.map((i) => (
+                  <li key={i.url}>
+                    <a href={i.url} target="_blank" rel="noopener noreferrer" className="news-headline">
+                      {i.headline}
+                    </a>
+                    {i.summary && <p className="news-summary">{i.summary}</p>}
+                    <p className="news-meta">
+                      {i.source}
+                      {i.outlets > 1 && ` and ${i.outlets - 1} more`}
+                      {i.published && ` · ${ago(i.published, now)}`}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   )
 }
 

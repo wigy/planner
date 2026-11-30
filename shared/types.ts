@@ -15,6 +15,8 @@ export type Me = User & {
   googleConfigured: boolean
   /** An exercise feed is configured (EXERCISE_FEED_URL), so the Exercises calendar exists. */
   exercisesConfigured: boolean
+  /** A news digest is configured (OLLAMA_URL and a feeds file), so Today shows the news. */
+  newsConfigured: boolean
 }
 
 export type Label = { id: number; name: string; color: string }
@@ -127,4 +129,22 @@ export type ExerciseEvent = {
   status: 'done' | 'planned'
   kind: string
   description: string
+}
+
+/** One story of the news digest: written by the model from the feed items about it. */
+export type NewsItem = {
+  headline: string
+  summary: string
+  url: string
+  source: string
+  /** ISO instant of the newest feed item about the story, if the feeds dated it. */
+  published: string | null
+  /** How many different outlets carried the story. */
+  outlets: number
+}
+
+/** The news digest, rebuilt every few hours in the background. */
+export type NewsDigest = {
+  builtAt: string
+  sections: { name: string; items: NewsItem[] }[]
 }
