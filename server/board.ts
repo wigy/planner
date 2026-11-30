@@ -17,6 +17,7 @@ type TicketRow = {
   done_at: string | null
   archived_at: string | null
   project_id: number | null
+  blocked: number
   created_at: string
   updated_at: string
   comments: number
@@ -37,6 +38,7 @@ function json(r: TicketRow): Ticket {
     doneAt: r.done_at,
     archivedAt: r.archived_at,
     projectId: r.project_id,
+    blocked: r.blocked === 1,
     labels: r.labels ? r.labels.split(',').map(Number) : [],
     comments: r.comments,
     createdAt: r.created_at,
@@ -122,6 +124,7 @@ export type TicketPatch = {
   before?: unknown
   labels?: unknown
   projectId?: unknown
+  blocked?: unknown
 }
 
 export function updateTicket(db: Db, userId: number, id: number, p: TicketPatch): Ticket {
@@ -178,6 +181,13 @@ export function updateTicket(db: Db, userId: number, id: number, p: TicketPatch)
       const pid = p.projectId === null ? null : Number(p.projectId)
       if (pid !== null && !get(db, 'SELECT 1 FROM projects WHERE id = ? AND user_id = ?', pid, userId)) throw new Invalid('no such project')
       run(db, 'UPDATE tickets SET project_id = ? WHERE id = ?', pid, id)
+    }
+    if (p.blocked !== undefined) {
+      if (typeof p.blocked !== 'boolean') throw new Invalid('blocked is true or false')
+      if (p.blocked !== (old.blocked === 1)) {
+        run(db, 'UPDATE tickets SET blocked = ? WHERE id = ?', p.blocked ? 1 : 0, id)
+        event(db, id, userId, p.blocked ? 'blocked' : 'unblocked')
+      }
     }
     run(db, 'UPDATE tickets SET updated_at = ? WHERE id = ?', t, id)
   })

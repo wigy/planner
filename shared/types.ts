@@ -31,6 +31,8 @@ export type Ticket = {
   doneAt: string | null
   archivedAt: string | null
   projectId: number | null
+  /** Waiting on something, so it cannot be worked on now. */
+  blocked: boolean
   labels: number[]
   comments: number
   createdAt: string

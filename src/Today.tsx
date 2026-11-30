@@ -96,7 +96,7 @@ function News() {
 }
 
 /**
- * A random card from the most urgent column that has any. Drawn once when the page opens,
+ * A random card, not blocked, from the most urgent column that has any. Drawn once when the page opens,
  * so it stays put while it is worked on; "Another one" draws again from the same column.
  */
 function NextCard({ me }: { me: Me }) {
@@ -116,8 +116,10 @@ function NextCard({ me }: { me: Me }) {
     )
   }, [me.id])
 
-  const col = useMemo(() => tickets && OPEN.find((c) => tickets.some((t) => t.col === c)), [tickets])
-  const pool = useMemo(() => (tickets && col ? tickets.filter((t) => t.col === col) : []), [tickets, col])
+  // Blocked cards wait on something else, so they are never drawn.
+  const workable = useMemo(() => tickets && tickets.filter((t) => !t.blocked), [tickets])
+  const col = useMemo(() => workable && OPEN.find((c) => workable.some((t) => t.col === c)), [workable])
+  const pool = useMemo(() => (workable && col ? workable.filter((t) => t.col === col) : []), [workable, col])
 
   const draw = useCallback(() => {
     if (pool.length === 0) return
@@ -157,7 +159,11 @@ function NextCard({ me }: { me: Me }) {
       </header>
       {error && <p className="error">{error}</p>}
       {tickets === null && !error && <p className="muted">Loading…</p>}
-      {tickets !== null && !col && <p className="empty">The board is clear. Nothing to do but what you choose.</p>}
+      {tickets !== null && !col && (
+        <p className="empty">
+          {tickets.some((t) => t.col !== 'done') ? 'Everything open is blocked, waiting on something.' : 'The board is clear. Nothing to do but what you choose.'}
+        </p>
+      )}
       {ticket && (
         <>
           <button className="focus-card" onClick={() => setOpen(true)} aria-label={`Open ${ticket.title}`}>

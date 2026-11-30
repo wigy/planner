@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS tickets (
   done_at TEXT,
   archived_at TEXT,
   project_id INTEGER REFERENCES projects(id),
+  blocked INTEGER NOT NULL DEFAULT 0,       -- waiting on something; not drawn on Today
   trello_id TEXT UNIQUE,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -144,7 +145,20 @@ export function openDb(file: string): Db {
   const db = new DatabaseSync(file)
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;')
   db.exec(SCHEMA)
+  migrate(db)
   return db
+}
+
+/** Columns added after a table was first created: CREATE TABLE IF NOT EXISTS does not add them. */
+const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
+  ['tickets', 'blocked', 'INTEGER NOT NULL DEFAULT 0'],
+]
+
+function migrate(db: Db) {
+  for (const [table, column, definition] of ADDED_COLUMNS) {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]
+    if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
+  }
 }
 
 export function now(): string {

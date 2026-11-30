@@ -54,4 +54,14 @@ describe('board', () => {
     expect(d.labels).toEqual([l.id]) // another user's label is not accepted
     expect(d.commentList.map((c) => c.body)).toEqual(['first'])
   })
+
+  it('marks a ticket blocked and back', () => {
+    const t = createTicket(db, 1, { title: 'waiting' })
+    expect(t.blocked).toBe(false)
+    expect(updateTicket(db, 1, t.id, { blocked: true }).blocked).toBe(true)
+    expect(boardTickets(db, 1)[0].blocked).toBe(true)
+    expect(() => updateTicket(db, 1, t.id, { blocked: 'yes' })).toThrow(/blocked/)
+    expect(updateTicket(db, 1, t.id, { blocked: false }).blocked).toBe(false)
+    expect(ticketDetail(db, t.id).history.map((h) => h.kind)).toEqual(['created', 'blocked', 'unblocked'])
+  })
 })

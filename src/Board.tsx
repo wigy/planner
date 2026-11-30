@@ -268,8 +268,8 @@ function DraggableCard(props: {
 export function Card({ ticket, labelById, overlay }: { ticket: Ticket; labelById: Map<number, Label>; overlay?: boolean }) {
   return (
     <div
-      className={`card card-${ticket.col} stale-${staleness(ticket).level} ${overlay ? 'overlay' : ''}`}
-      title={staleness(ticket).level ? `Untouched for ${staleness(ticket).days} days` : undefined}
+      className={`card card-${ticket.col} stale-${staleness(ticket).level} ${ticket.blocked ? 'blocked' : ''} ${overlay ? 'overlay' : ''}`}
+      title={ticket.blocked ? 'Blocked: waiting on something' : staleness(ticket).level ? `Untouched for ${staleness(ticket).days} days` : undefined}
     >
       {ticket.labels.length > 0 && (
         <div className="labels">

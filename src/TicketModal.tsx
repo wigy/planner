@@ -12,6 +12,8 @@ const HISTORY: Record<string, (p: Record<string, unknown>) => string> = {
   description: () => 'edited the description',
   labels: () => 'changed labels',
   comment: () => 'commented',
+  blocked: () => 'marked blocked',
+  unblocked: () => 'unblocked',
   archived: (p) => `archived (${p.reason ?? 'by hand'})`,
   restored: (p) => `restored to ${COLUMN_NAMES[p.to as keyof typeof COLUMN_NAMES] ?? p.to}`,
   imported: (p) => `imported from Trello (${p.list ?? '?'})`,
@@ -83,6 +85,13 @@ export function TicketModal(props: {
                 </option>
               ))}
             </select>
+          )}
+          {ro ? (
+            t.blocked && <span className="pill blocked-pill">Blocked</span>
+          ) : (
+            <label className="blocked-toggle" title="Waiting on something: cannot be worked on now">
+              <input type="checkbox" checked={t.blocked} onChange={(e) => save({ blocked: e.target.checked })} /> Blocked
+            </label>
           )}
           <div className="labels">
             {props.labels

@@ -54,13 +54,15 @@ the addresses in `PLANNER_ALLOWED_EMAILS` can log in.
 - A booked event carries its project's hashtag in the corner of its block.
 - A report lists each project's customer and hourly rate when they are set, with what the
   hours come to in euros, and prints with your name and the date on top.
+- A card can be ticked **Blocked** when it is waiting on something and cannot be worked on
+  now. It is shown dimmed on the board and is never drawn on Today.
 - Urgent cards (P1 and P2) grey out step by step after a month, three months and half a year
   without changes.
 - The colours follow the system's light or dark setting.
 - Bookkeeping events have a dark left edge. The Bookkeeping calendar and Exercises are listed
   under *Special*, apart from the account calendars.
 - **Today** is the entry page: one card to work on, drawn at random from the most urgent
-  column that has any (*Another one* draws again from the same column); the day's events from
+  column that has any not blocked (*Another one* draws again from the same column); the day's events from
   the selected calendars, with a line to add one (`12.00 Lunch` lasts an hour, `12.00-12.30
   Call` sets both ends; it goes to the calendar a new event last went to, or the primary one);
   with an exercise feed, the training of this week and the next: what is done this week,
