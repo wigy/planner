@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { parseQuickAdd } from '../shared/quickadd.ts'
-import { COLUMN_NAMES, type Calendar, type Column, type ExerciseEvent, type Label, type Me, type NewsDigest, type Occurrence, type Project, type Ticket } from '../shared/types.ts'
+import { COLUMN_NAMES, type Calendar, type Column, type ExerciseEvent, type Label, type Me, type NewsDigest, type Notification, type Occurrence, type Project, type Ticket } from '../shared/types.ts'
 import { api } from './api.ts'
 import { Card } from './Board.tsx'
 import { EventModal } from './EventModal.tsx'
@@ -11,7 +11,7 @@ import { TicketModal } from './TicketModal.tsx'
 /** The columns a card to work on is drawn from, most urgent first. */
 const OPEN: Column[] = ['p1', 'p2', 'p3', 'p4']
 
-/** The entry page: one card to work on now, the day's calendar, the training still to do, and the news. */
+/** The entry page: what waits elsewhere, one card to work on now, the day's calendar, the training still to do, and the news. */
 export function Today({ me }: { me: Me }) {
   const hour = new Date().getHours()
   const greeting = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
@@ -20,6 +20,7 @@ export function Today({ me }: { me: Me }) {
       <h1>
         {greeting}, {me.name.split(' ')[0]}.
       </h1>
+      {me.notificationsConfigured && <Notifications />}
       <div className="today-grid">
         {me.exercisesConfigured ? (
           <>
@@ -38,6 +39,44 @@ export function Today({ me }: { me: Me }) {
       </div>
       {me.newsConfigured && <News />}
     </div>
+  )
+}
+
+/** Things elsewhere that wait on the user, checked every few minutes. Nothing is drawn while there are none. */
+function Notifications() {
+  const [list, setList] = useState<Notification[]>([])
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const load = () =>
+      api.get<Notification[]>('/api/notifications').then(
+        (l) => {
+          setList(l)
+          setError('')
+        },
+        (e) => setError(e.message),
+      )
+    load()
+    const t = setInterval(load, 5 * 60_000)
+    return () => clearInterval(t)
+  }, [])
+  if (list.length === 0 && !error) return null
+  return (
+    <section className="today-sheet notifications" aria-label="Notifications">
+      <ul>
+        {list.map((n) => (
+          <li key={n.id} className={`notice notice-${n.level}`}>
+            {n.url ? (
+              <a href={n.url} target="_blank" rel="noopener noreferrer">
+                {n.text}
+              </a>
+            ) : (
+              n.text
+            )}
+          </li>
+        ))}
+        {error && <li className="notice notice-error">Notifications could not be read: {error}</li>}
+      </ul>
+    </section>
   )
 }
 

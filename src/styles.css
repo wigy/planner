@@ -1859,6 +1859,36 @@ tr.current td {
 .news {
   margin-top: 18px;
 }
+
+/* Notifications: one line each above the day's sheets, marked by a coloured left edge. */
+.notifications {
+  margin-bottom: 18px;
+  padding: 10px 12px;
+}
+.notifications ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.notice {
+  padding: 6px 10px;
+  border-radius: var(--r-control);
+  box-shadow: inset 3px 0 0 var(--notice);
+  background: color-mix(in srgb, var(--notice) 9%, var(--sheet));
+  font-weight: 600;
+  --notice: var(--pen);
+}
+.notice-warning {
+  --notice: var(--p2);
+}
+.notice-error {
+  --notice: var(--danger);
+}
+.notice a {
+  color: inherit;
+}
 .news-sections {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));

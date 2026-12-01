@@ -17,6 +17,8 @@ export type Me = User & {
   exercisesConfigured: boolean
   /** A news digest is configured (OLLAMA_URL and a feeds file), so Today shows the news. */
   newsConfigured: boolean
+  /** Notifications are configured for this user (MECCG_URL), so Today shows them. */
+  notificationsConfigured: boolean
 }
 
 export type Label = { id: number; name: string; color: string }
@@ -143,6 +145,14 @@ export type NewsItem = {
   published: string | null
   /** How many different outlets carried the story. */
   outlets: number
+}
+
+/** Something elsewhere that waits on the user, shown on Today. A url opens in a new window. */
+export type Notification = {
+  id: string
+  level: 'info' | 'warning' | 'error'
+  text: string
+  url?: string
 }
 
 /** The news digest, rebuilt every few hours in the background. */

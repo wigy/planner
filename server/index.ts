@@ -16,6 +16,7 @@
 //            POST /api/sync
 //            GET  /api/exercises?from=&to=     (YYYY-MM-DD; the Exercises feed, 404 if none)
 // News:      GET  /api/news                   (the stored digest; 404 if not configured)
+// Notices:   GET  /api/notifications          (from ai-meccg; 404 if not configured for the user)
 // Projects:  GET|POST /api/projects, PATCH /api/projects/:id, GET /api/hashtags/unknown
 // Reports:   GET  /api/reports/:month?project=&step=&mode=&apply=[&format=csv]
 //            GET  /api/reports/year/:year, PUT /api/locks/:month {locked}
@@ -40,6 +41,7 @@ import { fakeGoogle } from './dev-fake.ts'
 import { makeNotifier } from './notify.ts'
 import { buildDigest, ollama, parseSections, storedDigest, storeDigest } from './news.ts'
 import { autoBook } from './autobook.ts'
+import { meccgNotifications } from './notifications.ts'
 import { createProject, listProjects, updateProject } from './projects.ts'
 import { checkMonth, dailyHours, report, reportCsv, setLock, yearSummary } from './reports.ts'
 import { loadKey, signSession, signValue, verifySession, verifyValue } from './secrets.ts'
@@ -67,6 +69,10 @@ const newsFeeds = process.env.NEWS_FEEDS ?? join(dataDir, 'news-feeds.json')
 const newsModel = process.env.OLLAMA_URL
   ? { ollamaUrl: process.env.OLLAMA_URL, model: process.env.NEWS_MODEL ?? 'qwen3.8:27b', embedModel: process.env.NEWS_EMBED_MODEL ?? 'bge-m3' }
   : null
+const meccg = process.env.MECCG_URL ? meccgNotifications({ url: process.env.MECCG_URL, key: process.env.MECCG_MASTER_KEY ?? '' }) : null
+const meccgUsers = (process.env.MECCG_USERS ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean)
+/** Whether a user sees the ai-meccg notifications: everyone, unless MECCG_USERS names some. */
+const notificationsFor = (email: string) => !!meccg && (meccgUsers.length === 0 || meccgUsers.includes(email.toLowerCase()))
 const newsConfigured = () => !!newsModel && existsSync(newsFeeds)
 const newsEveryMs = Number(process.env.NEWS_REFRESH_HOURS ?? 3) * 3600_000
 const fake = process.env.PLANNER_FAKE_GOOGLE ? fakeGoogle(db, process.env.PLANNER_FAKE_GOOGLE) : null
@@ -214,7 +220,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
 
   if (path === '/api/me' && method === 'GET') {
     const user = getUser(db, userId)!
-    const out: Me = { ...user, accounts: accountsOf(db, userId), others: allUsers(db).filter((u) => u.id !== userId), googleConfigured: !!oauth, exercisesConfigured: !!exercises, newsConfigured: newsConfigured() }
+    const out: Me = { ...user, accounts: accountsOf(db, userId), others: allUsers(db).filter((u) => u.id !== userId), googleConfigured: !!oauth, exercisesConfigured: !!exercises, newsConfigured: newsConfigured(), notificationsConfigured: notificationsFor(user.email) }
     return json(res, 200, out)
   }
 
@@ -324,6 +330,10 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
   if (path === '/api/news' && method === 'GET') {
     if (!newsConfigured()) throw new NotFound()
     return json(res, 200, storedDigest(db))
+  }
+  if (path === '/api/notifications' && method === 'GET') {
+    if (!meccg || !notificationsFor(getUser(db, userId)!.email)) throw new NotFound()
+    return json(res, 200, await meccg())
   }
   if (path === '/api/sync' && method === 'POST') {
     for (const a of accountsOf(db, userId)) await syncAccount(ctx, a.id)

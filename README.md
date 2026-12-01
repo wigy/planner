@@ -61,7 +61,9 @@ the addresses in `PLANNER_ALLOWED_EMAILS` can log in.
 - The colours follow the system's light or dark setting.
 - Bookkeeping events have a dark left edge. The Bookkeeping calendar and Exercises are listed
   under *Special*, apart from the account calendars.
-- **Today** is the entry page: one card to work on, drawn at random from the most urgent
+- **Today** is the entry page: with ai-meccg configured, notifications on top (the unread
+  messages in its admin box, linked to the site, and the unhandled requests once there are more
+  than ten; nothing is shown when nothing waits); one card to work on, drawn at random from the most urgent
   column that has any not blocked (*Another one* draws again from the same column); the day's events from
   the selected calendars, with a line to add one (`12.00 Lunch` lasts an hour, `12.00-12.30
   Call` sets both ends; it goes to the calendar a new event last went to, or the primary one);
@@ -113,6 +115,8 @@ lost on restart.
 | `NEWS_FEEDS` | the news feeds file (default `<PLANNER_DATA>/news-feeds.json`); no file, no news |
 | `NEWS_MODEL`, `NEWS_EMBED_MODEL` | the models that pick and write the stories and that group them (default `qwen3.8:27b`, `bge-m3`) |
 | `NEWS_ITEMS`, `NEWS_REFRESH_HOURS` | stories per section (default 5), and how often the digest is rebuilt (default 3) |
+| `MECCG_URL`, `MECCG_MASTER_KEY` | optional: an [ai-meccg](https://ai-meccg.com) lobby server, e.g. `https://ai-meccg.com`, and its master key, which turn on the notifications on Today |
+| `MECCG_USERS` | comma-separated addresses of the planner users who see those notifications (default everyone) |
 | `PORT`, `HOST` | default `8920`, `0.0.0.0` |
 
 Generate a key with `openssl rand -base64 32`.
