@@ -72,7 +72,13 @@ export function TicketModal(props: {
         {ro ? (
           <h2>{t.title}</h2>
         ) : (
-          <input className="title-input" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title.trim() && title !== t.title && save({ title })} />
+          <input
+            className="title-input"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            onBlur={() => title.trim() && title !== t.title && save({ title })}
+            onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && e.currentTarget.blur()}
+          />
         )}
         <div className="row">
           {ro ? (
