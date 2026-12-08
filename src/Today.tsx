@@ -11,7 +11,7 @@ import { TicketModal } from './TicketModal.tsx'
 /** The columns a card to work on is drawn from, most urgent first. */
 const OPEN: Column[] = ['p1', 'p2', 'p3', 'p4']
 
-/** The entry page: what waits elsewhere, one card to work on now, the day's calendar, the training still to do, and the news. */
+/** The entry page: what waits elsewhere, one card to work on now, today's and tomorrow's calendar, the training still to do, and the news. */
 export function Today({ me }: { me: Me }) {
   const hour = new Date().getHours()
   const greeting = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
@@ -26,14 +26,18 @@ export function Today({ me }: { me: Me }) {
           <>
             <div className="today-col">
               <NextCard me={me} />
-              <DayCalendar />
+              <DayCalendar offset={0} />
+              <DayCalendar offset={1} />
             </div>
             <Training />
           </>
         ) : (
           <>
             <NextCard me={me} />
-            <DayCalendar />
+            <div className="today-col">
+              <DayCalendar offset={0} />
+              <DayCalendar offset={1} />
+            </div>
           </>
         )}
       </div>
@@ -245,10 +249,11 @@ function clock(d: Date): string {
 }
 
 /**
- * Today's events from the selected calendars, and a line to add one: `12.00 Text` for an hour,
- * or `12.00-12.30 Text`. It goes to the calendar new events last went to, or the primary one.
+ * One day's events from the selected calendars, `offset` days from today, and a line to add one:
+ * `12.00 Text` for an hour, or `12.00-12.30 Text`. It goes to the calendar new events last went
+ * to, or the primary one.
  */
-function DayCalendar() {
+function DayCalendar({ offset }: { offset: number }) {
   const [events, setEvents] = useState<Occurrence[] | null>(null)
   const [calendars, setCalendars] = useState<Calendar[]>([])
   const [projects, setProjects] = useState<Project[]>([])
@@ -257,8 +262,9 @@ function DayCalendar() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [now, setNow] = useState(() => Date.now())
-  const today = localDate(new Date(now))
-  const dayStart = useMemo(() => new Date(`${today}T00:00:00`), [today])
+  const base = new Date(now)
+  const day = localDate(new Date(base.getFullYear(), base.getMonth(), base.getDate() + offset))
+  const dayStart = useMemo(() => new Date(`${day}T00:00:00`), [day])
   const dayEnd = useMemo(() => new Date(dayStart.getFullYear(), dayStart.getMonth(), dayStart.getDate() + 1), [dayStart])
 
   useEffect(() => {
@@ -284,11 +290,11 @@ function DayCalendar() {
   const list = useMemo(
     () =>
       // The server pads all-day events by a day either side, since it does not know the browser's
-      // zone, so yesterday's and tomorrow's come back too. All-day end dates are exclusive.
+      // zone, so the neighbouring days' come back too. All-day end dates are exclusive.
       (events ?? [])
-        .filter((o) => !o.allDay || (o.start.slice(0, 10) <= today && o.end.slice(0, 10) > today))
+        .filter((o) => !o.allDay || (o.start.slice(0, 10) <= day && o.end.slice(0, 10) > day))
         .sort((a, b) => (a.allDay === b.allDay ? Date.parse(a.allDay ? `${a.start}T00:00:00` : a.start) - Date.parse(b.allDay ? `${b.start}T00:00:00` : b.start) : a.allDay ? -1 : 1)),
-    [events, today],
+    [events, day],
   )
   const parsed = parseQuickAdd(line)
 
@@ -312,11 +318,11 @@ function DayCalendar() {
   return (
     <section className="today-sheet day-cal">
       <header className="today-head">
-        <h2>Calendar</h2>
+        <h2>{offset === 0 ? 'Calendar' : offset === 1 ? 'Tomorrow' : `In ${offset} days`}</h2>
         <span className="muted small">{dayStart.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
       </header>
       {events === null && !error && <p className="muted">Loading…</p>}
-      {events !== null && list.length === 0 && <p className="empty">Nothing in the calendar today.</p>}
+      {events !== null && list.length === 0 && <p className="empty">Nothing in the calendar {offset === 0 ? 'today' : offset === 1 ? 'tomorrow' : 'that day'}.</p>}
       {list.length > 0 && (
         <ul className="day-events">
           {list.map((o) => {
@@ -343,7 +349,7 @@ function DayCalendar() {
           add()
         }}
       >
-        <input value={line} onChange={(e) => setLine(e.target.value)} placeholder="12.00 Lunch  or  12.00-12.30 Call" aria-label="Add an event today" disabled={busy || !target} />
+        <input value={line} onChange={(e) => setLine(e.target.value)} placeholder="12.00 Lunch  or  12.00-12.30 Call" aria-label={`Add an event ${offset === 0 ? 'today' : offset === 1 ? 'tomorrow' : 'that day'}`} disabled={busy || !target} />
         <button type="submit" disabled={busy || !parsed || !target}>
           Add
         </button>
