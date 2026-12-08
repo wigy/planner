@@ -283,8 +283,12 @@ function DayCalendar() {
 
   const list = useMemo(
     () =>
-      [...(events ?? [])].sort((a, b) => (a.allDay === b.allDay ? Date.parse(a.allDay ? `${a.start}T00:00:00` : a.start) - Date.parse(b.allDay ? `${b.start}T00:00:00` : b.start) : a.allDay ? -1 : 1)),
-    [events],
+      // The server pads all-day events by a day either side, since it does not know the browser's
+      // zone, so yesterday's and tomorrow's come back too. All-day end dates are exclusive.
+      (events ?? [])
+        .filter((o) => !o.allDay || (o.start.slice(0, 10) <= today && o.end.slice(0, 10) > today))
+        .sort((a, b) => (a.allDay === b.allDay ? Date.parse(a.allDay ? `${a.start}T00:00:00` : a.start) - Date.parse(b.allDay ? `${b.start}T00:00:00` : b.start) : a.allDay ? -1 : 1)),
+    [events, today],
   )
   const parsed = parseQuickAdd(line)
 
