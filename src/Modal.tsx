@@ -5,9 +5,12 @@ export function Modal({ children, onClose, wide }: { children: ReactNode; onClos
   useEffect(() => {
     // Dialogs can stack (a confirmation over an event): Escape closes only the top one.
     const on = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || e.defaultPrevented) return
       const open = document.querySelectorAll('.backdrop')
-      if (open[open.length - 1] === ref.current) onClose()
+      if (open[open.length - 1] !== ref.current) return
+      // The dialog may be gone before the next listener runs, which would then take itself for the top one.
+      e.preventDefault()
+      onClose()
     }
     addEventListener('keydown', on)
     return () => removeEventListener('keydown', on)

@@ -18,6 +18,8 @@ type TicketRow = {
   archived_at: string | null
   project_id: number | null
   blocked: number
+  blocked_by: number | null
+  blocked_by_title: string | null
   created_at: string
   updated_at: string
   comments: number
@@ -25,6 +27,7 @@ type TicketRow = {
 }
 
 const SELECT = `SELECT t.*, (SELECT count(*) FROM ticket_comments c WHERE c.ticket_id = t.id) AS comments,
+  (SELECT b.title FROM tickets b WHERE b.id = t.blocked_by) AS blocked_by_title,
   (SELECT group_concat(label_id) FROM ticket_labels l WHERE l.ticket_id = t.id) AS labels FROM tickets t`
 
 function json(r: TicketRow): Ticket {
@@ -39,6 +42,7 @@ function json(r: TicketRow): Ticket {
     archivedAt: r.archived_at,
     projectId: r.project_id,
     blocked: r.blocked === 1,
+    blockedBy: r.blocked_by === null ? null : { id: r.blocked_by, title: r.blocked_by_title ?? '' },
     labels: r.labels ? r.labels.split(',').map(Number) : [],
     comments: r.comments,
     createdAt: r.created_at,
@@ -125,6 +129,29 @@ export type TicketPatch = {
   labels?: unknown
   projectId?: unknown
   blocked?: unknown
+  /** With `blocked: true`: the id of the open card it waits for, or null. */
+  blockedBy?: unknown
+  /** With `blocked: true`: why, added as a comment. */
+  reason?: unknown
+}
+
+/** The card that ticket `id` is to wait for: open, on the same board, and not itself waiting for `id`. */
+function blocker(db: Db, userId: number, id: number, value: unknown): TicketRow {
+  const by = get<TicketRow>(db, `${SELECT} WHERE t.id = ? AND t.user_id = ? AND t.archived_at IS NULL AND t.col <> 'done'`, Number(value), userId)
+  if (!by) throw new Invalid('no such open ticket')
+  // Cards waiting for each other in a ring would never be released.
+  for (let t: TicketRow | null = by; t; t = t.blocked_by === null ? null : row(db, t.blocked_by)) {
+    if (t.id === id) throw new Invalid(by.id === id ? 'a ticket cannot wait for itself' : `"${by.title}" is already waiting for this ticket`)
+  }
+  return by
+}
+
+/** Unblocks the cards that were waiting for ticket `id`, now that it is done. */
+function release(db: Db, userId: number, id: number, title: string, t: string) {
+  for (const w of all<{ id: number }>(db, 'SELECT id FROM tickets WHERE blocked_by = ?', id)) {
+    run(db, 'UPDATE tickets SET blocked = 0, blocked_by = NULL, updated_at = ? WHERE id = ?', t, w.id)
+    event(db, w.id, userId, 'unblocked', { done: title })
+  }
 }
 
 export function updateTicket(db: Db, userId: number, id: number, p: TicketPatch): Ticket {
@@ -166,6 +193,7 @@ export function updateTicket(db: Db, userId: number, id: number, p: TicketPatch)
         // Done starts the 48-hour archive clock; leaving Done stops it.
         run(db, 'UPDATE tickets SET done_at = ? WHERE id = ?', col === 'done' ? t : null, id)
         event(db, id, userId, 'moved', { from: old.col, to: col })
+        if (col === 'done') release(db, userId, id, old.title, t)
       }
     }
     if (p.labels !== undefined) {
@@ -184,14 +212,28 @@ export function updateTicket(db: Db, userId: number, id: number, p: TicketPatch)
     }
     if (p.blocked !== undefined) {
       if (typeof p.blocked !== 'boolean') throw new Invalid('blocked is true or false')
-      if (p.blocked !== (old.blocked === 1)) {
-        run(db, 'UPDATE tickets SET blocked = ? WHERE id = ?', p.blocked ? 1 : 0, id)
-        event(db, id, userId, p.blocked ? 'blocked' : 'unblocked')
+      if (p.reason !== undefined && typeof p.reason !== 'string') throw new Invalid('bad reason')
+      let by = p.blocked ? old.blocked_by : null
+      let byTitle = old.blocked_by_title
+      if (p.blocked && p.blockedBy !== undefined) {
+        const b = p.blockedBy === null ? null : blocker(db, userId, id, p.blockedBy)
+        by = b?.id ?? null
+        byTitle = b?.title ?? null
       }
+      if (p.blocked !== (old.blocked === 1) || by !== old.blocked_by) {
+        run(db, 'UPDATE tickets SET blocked = ?, blocked_by = ? WHERE id = ?', p.blocked ? 1 : 0, by, id)
+        event(db, id, userId, p.blocked ? 'blocked' : 'unblocked', by === null ? {} : { by: byTitle })
+      }
+      if (p.blocked && p.reason?.trim()) insertComment(db, userId, id, p.reason, t)
     }
     run(db, 'UPDATE tickets SET updated_at = ? WHERE id = ?', t, id)
   })
   return json(row(db, id))
+}
+
+function insertComment(db: Db, userId: number, id: number, body: string, t: string) {
+  run(db, 'INSERT INTO ticket_comments (ticket_id, user_id, body, created_at) VALUES (?,?,?,?)', id, userId, body.trim(), t)
+  event(db, id, userId, 'comment')
 }
 
 export function addComment(db: Db, userId: number, id: number, body: unknown) {
@@ -199,9 +241,8 @@ export function addComment(db: Db, userId: number, id: number, body: unknown) {
   if (typeof body !== 'string' || !body.trim()) throw new Invalid('comment is empty')
   const t = now()
   tx(db, () => {
-    run(db, 'INSERT INTO ticket_comments (ticket_id, user_id, body, created_at) VALUES (?,?,?,?)', id, userId, body.trim(), t)
+    insertComment(db, userId, id, body, t)
     run(db, 'UPDATE tickets SET updated_at = ? WHERE id = ?', t, id)
-    event(db, id, userId, 'comment')
   })
 }
 

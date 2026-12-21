@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { COLUMN_NAMES, COLUMNS, type Label, type Ticket, type TicketDetail } from '../shared/types.ts'
 import { api } from './api.ts'
+import { BlockDialog } from './BlockDialog.tsx'
 import { renderMarkdown } from './markdown.ts'
 import { useKeys } from './keys.ts'
 import { Modal } from './Modal.tsx'
@@ -12,8 +13,8 @@ const HISTORY: Record<string, (p: Record<string, unknown>) => string> = {
   description: () => 'edited the description',
   labels: () => 'changed labels',
   comment: () => 'commented',
-  blocked: () => 'marked blocked',
-  unblocked: () => 'unblocked',
+  blocked: (p) => (p.by ? `marked blocked by “${p.by}”` : 'marked blocked'),
+  unblocked: (p) => (p.done ? `unblocked it by finishing “${p.done}”` : 'unblocked'),
   archived: (p) => `archived (${p.reason ?? 'by hand'})`,
   restored: (p) => `restored to ${COLUMN_NAMES[p.to as keyof typeof COLUMN_NAMES] ?? p.to}`,
   imported: (p) => `imported from Trello (${p.list ?? '?'})`,
@@ -34,6 +35,7 @@ export function TicketModal(props: {
   const [comment, setComment] = useState('')
   const [newLabel, setNewLabel] = useState('')
   const [error, setError] = useState('')
+  const [blocking, setBlocking] = useState(false)
   const ro = props.readOnly || !!t?.archivedAt
 
   useEffect(() => {
@@ -55,9 +57,20 @@ export function TicketModal(props: {
     }
   }
 
+  /** Throws on failure, for the dialog to show. */
+  async function block(why: { reason: string; blockedBy: number | null }) {
+    const updated = await api.patch<Ticket>(`/api/tickets/${props.id}`, { blocked: true, ...why })
+    props.onSaved(updated)
+    setT((old) => (old ? { ...old, ...updated } : old))
+    setError('')
+    setBlocking(false)
+    // The explanation is a new comment: fetch the list with it.
+    api.get<TicketDetail>(`/api/tickets/${props.id}`).then(setT, (e) => setError(e.message))
+  }
+
   // 1–4 move the open card between priorities, d marks it done.
   useKeys((key) => {
-    if (ro || !t) return
+    if (ro || !t || blocking) return
     const col = ({ '1': 'p1', '2': 'p2', '3': 'p3', '4': 'p4', d: 'done' } as const)[key as '1']
     if (!col || col === t.col) return
     save({ col })
@@ -93,10 +106,11 @@ export function TicketModal(props: {
             </select>
           )}
           {ro ? (
-            t.blocked && <span className="pill blocked-pill">Blocked</span>
+            t.blocked && <span className="pill blocked-pill">{t.blockedBy ? `Blocked by ${t.blockedBy.title}` : 'Blocked'}</span>
           ) : (
             <label className="blocked-toggle" title="Waiting on something: cannot be worked on now">
-              <input type="checkbox" checked={t.blocked} onChange={(e) => save({ blocked: e.target.checked })} /> Blocked
+              <input type="checkbox" checked={t.blocked} onChange={(e) => (e.target.checked ? setBlocking(true) : save({ blocked: false }))} /> Blocked
+              {t.blockedBy && <span className="muted">by {t.blockedBy.title}</span>}
             </label>
           )}
           <div className="labels">
@@ -215,6 +229,7 @@ export function TicketModal(props: {
           </ul>
         </details>
       </div>
+      {blocking && <BlockDialog ticket={t} onBlock={block} onClose={() => setBlocking(false)} />}
     </Modal>
   )
 }

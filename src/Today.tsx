@@ -7,6 +7,7 @@ import { EventModal } from './EventModal.tsx'
 import { hoursChanged, localDate } from './hours.ts'
 import { useKeys } from './keys.ts'
 import { TicketModal } from './TicketModal.tsx'
+import { withSaved } from './tickets.ts'
 
 /** The columns a card to work on is drawn from, most urgent first. */
 const OPEN: Column[] = ['p1', 'p2', 'p3', 'p4']
@@ -234,7 +235,7 @@ function NextCard({ me }: { me: Me }) {
           labels={labels}
           onLabelsChange={setLabels}
           onClose={() => setOpen(false)}
-          onSaved={(t) => setTickets((ts) => ts && ts.map((x) => (x.id === t.id ? t : x)))}
+          onSaved={(t) => setTickets((ts) => ts && withSaved(ts, t))}
         />
       )}
     </section>

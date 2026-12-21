@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS tickets (
   archived_at TEXT,
   project_id INTEGER REFERENCES projects(id),
   blocked INTEGER NOT NULL DEFAULT 0,       -- waiting on something; not drawn on Today
+  blocked_by INTEGER REFERENCES tickets(id), -- the card it waits for; null when not blocked
   trello_id TEXT UNIQUE,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -152,6 +153,7 @@ export function openDb(file: string): Db {
 /** Columns added after a table was first created: CREATE TABLE IF NOT EXISTS does not add them. */
 const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ['tickets', 'blocked', 'INTEGER NOT NULL DEFAULT 0'],
+  ['tickets', 'blocked_by', 'INTEGER REFERENCES tickets(id)'],
 ]
 
 function migrate(db: Db) {

@@ -4,6 +4,7 @@ import { COLUMN_NAMES, COLUMNS, type Column, type Label, type Me, type Ticket } 
 import { api } from './api.ts'
 import { useKeys } from './keys.ts'
 import { TicketModal } from './TicketModal.tsx'
+import { withSaved } from './tickets.ts'
 
 /** What an empty column says. */
 const COLUMN_EMPTY: Record<Column, string> = {
@@ -105,7 +106,7 @@ export function Board({ me, ownerId }: { me: Me; ownerId: number }) {
     })
     try {
       const updated = await api.patch<Ticket>(`/api/tickets/${id}`, { col, after, before })
-      setTickets((ts) => ts.map((t) => (t.id === id ? updated : t)))
+      setTickets((ts) => withSaved(ts, updated))
     } catch (err) {
       setError((err as Error).message)
       load()
@@ -168,7 +169,7 @@ export function Board({ me, ownerId }: { me: Me; ownerId: number }) {
           labels={labels}
           onLabelsChange={setLabels}
           onClose={() => setOpen(null)}
-          onSaved={(t) => setTickets((ts) => ts.map((x) => (x.id === t.id ? t : x)))}
+          onSaved={(t) => setTickets((ts) => withSaved(ts, t))}
         />
       )}
     </div>
@@ -269,7 +270,7 @@ export function Card({ ticket, labelById, overlay }: { ticket: Ticket; labelById
   return (
     <div
       className={`card card-${ticket.col} stale-${staleness(ticket).level} ${ticket.blocked ? 'blocked' : ''} ${overlay ? 'overlay' : ''}`}
-      title={ticket.blocked ? 'Blocked: waiting on something' : staleness(ticket).level ? `Untouched for ${staleness(ticket).days} days` : undefined}
+      title={ticket.blocked ? `Blocked: waiting for ${ticket.blockedBy ? `“${ticket.blockedBy.title}”` : 'something'}` : staleness(ticket).level ? `Untouched for ${staleness(ticket).days} days` : undefined}
     >
       {ticket.labels.length > 0 && (
         <div className="labels">

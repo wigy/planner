@@ -35,6 +35,8 @@ export type Ticket = {
   projectId: number | null
   /** Waiting on something, so it cannot be worked on now. */
   blocked: boolean
+  /** The open card it waits for, if any. Moving that one to Done unblocks this one. */
+  blockedBy: { id: number; title: string } | null
   labels: number[]
   comments: number
   createdAt: string

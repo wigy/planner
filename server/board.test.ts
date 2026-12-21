@@ -64,4 +64,42 @@ describe('board', () => {
     expect(updateTicket(db, 1, t.id, { blocked: false }).blocked).toBe(false)
     expect(ticketDetail(db, t.id).history.map((h) => h.kind)).toEqual(['created', 'blocked', 'unblocked'])
   })
+
+  it('adds the reason for blocking as a comment', () => {
+    const t = createTicket(db, 1, { title: 'waiting' })
+    expect(updateTicket(db, 1, t.id, { blocked: true, reason: ' parts on order ' })).toMatchObject({ blocked: true, blockedBy: null, comments: 1 })
+    expect(ticketDetail(db, t.id).commentList.map((c) => c.body)).toEqual(['parts on order'])
+  })
+
+  it('blocks on another open ticket until that one is done', () => {
+    const a = createTicket(db, 1, { title: 'a' })
+    const b = createTicket(db, 1, { title: 'b' })
+    expect(updateTicket(db, 1, a.id, { blocked: true, blockedBy: b.id }).blockedBy).toEqual({ id: b.id, title: 'b' })
+    updateTicket(db, 1, b.id, { col: 'p1' })
+    expect(ticketDetail(db, a.id).blocked).toBe(true)
+    updateTicket(db, 1, b.id, { col: 'done' })
+    expect(ticketDetail(db, a.id)).toMatchObject({ blocked: false, blockedBy: null })
+    expect(ticketDetail(db, a.id).history.at(-1)).toMatchObject({ kind: 'unblocked', payload: { done: 'b' } })
+  })
+
+  it('forgets the dependency when unblocked by hand', () => {
+    const a = createTicket(db, 1, { title: 'a' })
+    const b = createTicket(db, 1, { title: 'b' })
+    updateTicket(db, 1, a.id, { blocked: true, blockedBy: b.id })
+    expect(updateTicket(db, 1, a.id, { blocked: false }).blockedBy).toBe(null)
+  })
+
+  it('refuses a dependency that is not an open ticket of the same board, or that goes in a ring', () => {
+    const [a, b, c] = ['a', 'b', 'c'].map((title) => createTicket(db, 1, { title }))
+    const done = createTicket(db, 1, { title: 'done', col: 'done' })
+    const theirs = createTicket(db, 2, { title: 'theirs' })
+    for (const blockedBy of [done.id, theirs.id, 999, 'x']) {
+      expect(() => updateTicket(db, 1, a.id, { blocked: true, blockedBy, reason: 'why' })).toThrow(/no such open ticket/)
+    }
+    expect(() => updateTicket(db, 1, a.id, { blocked: true, blockedBy: a.id })).toThrow(/itself/)
+    updateTicket(db, 1, a.id, { blocked: true, blockedBy: b.id })
+    updateTicket(db, 1, b.id, { blocked: true, blockedBy: c.id })
+    expect(() => updateTicket(db, 1, c.id, { blocked: true, blockedBy: a.id })).toThrow(/already waiting/)
+    expect(ticketDetail(db, c.id)).toMatchObject({ blocked: false, comments: 0 })
+  })
 })
