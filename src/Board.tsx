@@ -290,8 +290,10 @@ export function Card({ ticket, labelById, overlay }: { ticket: Ticket; labelById
             <path d="M3 8.5l3.2 3L13 4.5" />
           </svg>
         )}
+        {ticket.blocked && !ticket.blockedBy && <span className="blocked-mark">Blocked · </span>}
         {ticket.title}
       </div>
+      {ticket.blockedBy && <div className="blocked-mark">Blocked by “{ticket.blockedBy.title}”</div>}
       {(ticket.description || ticket.comments > 0) && (
         <div className="meta">
           {ticket.description && (

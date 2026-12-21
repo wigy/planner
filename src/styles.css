@@ -707,11 +707,11 @@ main {
 .card.blocked {
   opacity: 0.5;
 }
-.card.blocked .title::before {
-  content: 'Blocked · ';
+.card .blocked-mark {
+  overflow-wrap: anywhere;
   font-weight: 400;
   font-size: 12.5px;
-  color: var(--graphite);
+  color: var(--ink);
 }
 .blocked-toggle {
   display: inline-flex;

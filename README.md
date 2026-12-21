@@ -56,8 +56,8 @@ the addresses in `PLANNER_ALLOWED_EMAILS` can log in.
   hours come to in euros, and prints with your name and the date on top.
 - A card can be ticked **Blocked** when it is waiting on something and cannot be worked on
   now. planner asks what it is waiting for: an explanation, which is added as a comment,
-  another open card of the same board, or both. The card is shown dimmed on the board and is
-  never drawn on Today. When the card it waits for is moved to Done, it is unblocked.
+  another open card of the same board, or both. The card is shown dimmed on the board,
+  with the name of the card it waits for, and is never drawn on Today. When the card it waits for is moved to Done, it is unblocked.
 - Urgent cards (P1 and P2) grey out step by step after a month, three months and half a year
   without changes.
 - The colours follow the system's light or dark setting.
