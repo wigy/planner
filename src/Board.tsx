@@ -144,7 +144,9 @@ export function Board({ me, place, onBoardsChange }: { me: Me; place: Place; onB
             ))}
           </div>
         )}
-        <button onClick={() => setSharing(true)}>Create Shared Board</button>
+        <button disabled={me.others.length === 0} title={me.others.length === 0 ? 'Nobody to share with yet: the others must sign in to planner first' : undefined} onClick={() => setSharing(true)}>
+          Create Shared Board
+        </button>
         <select aria-label="Show cards with label" value={filter ?? ''} onChange={(e) => setFilter(e.target.value ? Number(e.target.value) : null)}>
           <option value="">All labels</option>
           {labels.map((l) => (

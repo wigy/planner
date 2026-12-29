@@ -26,19 +26,15 @@ export function ShareDialog({ me, onDone, onClose }: { me: Me; onDone: (board: S
         }}
       >
         <h2>Create a shared board</h2>
-        {me.others.length === 0 ? (
-          <p>There is nobody to share with yet. People appear here once they have signed in to planner.</p>
-        ) : (
-          <fieldset>
-            <legend>Everyone you pick can see and change the cards on it.</legend>
-            {me.others.map((o) => (
-              <label key={o.id}>
-                <input type="checkbox" checked={picked.includes(o.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, o.id] : picked.filter((id) => id !== o.id))} /> {o.name}{' '}
-                <span className="muted small">{o.email}</span>
-              </label>
-            ))}
-          </fieldset>
-        )}
+        <fieldset>
+          <legend>Everyone you pick can see and change the cards on it.</legend>
+          {me.others.map((o) => (
+            <label key={o.id}>
+              <input type="checkbox" checked={picked.includes(o.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, o.id] : picked.filter((id) => id !== o.id))} /> {o.name}{' '}
+              <span className="muted small">{o.email}</span>
+            </label>
+          ))}
+        </fieldset>
         {exists && <p className="muted">You already have this shared board.</p>}
         {error && <p className="error">{error}</p>}
         <div className="confirm-actions">
