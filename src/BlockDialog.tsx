@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { COLUMN_NAMES, COLUMNS, type Ticket } from '../shared/types.ts'
 import { api } from './api.ts'
 import { Modal } from './Modal.tsx'
+import { placeApi } from './places.ts'
 
 /** Asks what a card is waiting for: an explanation, another open card, or both. */
 export function BlockDialog({ ticket, onBlock, onClose }: {
@@ -17,11 +18,12 @@ export function BlockDialog({ ticket, onBlock, onClose }: {
   const [error, setError] = useState('')
 
   useEffect(() => {
-    api.get<Ticket[]>(`/api/users/${ticket.userId}/board`).then(
+    const place = ticket.boardId === null ? ({ kind: 'user', id: ticket.userId } as const) : ({ kind: 'shared', id: ticket.boardId } as const)
+    api.get<Ticket[]>(`${placeApi(place)}/board`).then(
       (ts) => setOpen(ts.filter((t) => t.id !== ticket.id && t.col !== 'done')),
       (e) => setError(e.message),
     )
-  }, [ticket.id, ticket.userId])
+  }, [ticket.id, ticket.userId, ticket.boardId])
 
   return (
     <Modal onClose={onClose}>

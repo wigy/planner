@@ -147,7 +147,7 @@ export function TicketModal(props: {
                 onSubmit={async (e) => {
                   e.preventDefault()
                   if (!newLabel.trim()) return
-                  const l = await api.post<Label>('/api/labels', { name: newLabel.trim() })
+                  const l = await api.post<Label>('/api/labels', { name: newLabel.trim(), boardId: t.boardId })
                   props.onLabelsChange([...props.labels.filter((x) => x.id !== l.id), l].sort((a, b) => a.name.localeCompare(b.name)))
                   await save({ labels: [...t.labels, l.id] })
                   setNewLabel('')

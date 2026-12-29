@@ -9,9 +9,13 @@ export const ARCHIVE_AFTER_MS = 48 * 3600_000
 
 export type User = { id: number; name: string; email: string }
 
+/** A board its members all see and edit, and nobody else. There is one per combination of members. */
+export type SharedBoard = { id: number; members: User[] }
+
 export type Me = User & {
   accounts: { id: number; email: string; status: string }[]
   others: User[]
+  boards: SharedBoard[]
   googleConfigured: boolean
   /** An exercise feed is configured (EXERCISE_FEED_URL), so the Exercises calendar exists. */
   exercisesConfigured: boolean
@@ -25,7 +29,10 @@ export type Label = { id: number; name: string; color: string }
 
 export type Ticket = {
   id: number
+  /** The board's owner, or on a shared board whoever made the card. */
   userId: number
+  /** The shared board it is on; null on a user's own board. */
+  boardId: number | null
   title: string
   description: string
   col: Column

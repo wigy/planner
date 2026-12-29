@@ -5,7 +5,9 @@ A small self-hosted web app for a household or a one-person company:
 - **Todo board.** Cards have a title, a Markdown description, comments and labels. There are four
   priority columns (P1–P4) and Done. Cards in Done for 48 hours are archived automatically,
   and archived cards stay searchable and can be restored. Each user has a board, and can open
-  the other users' boards read-only.
+  the other users' boards read-only. *Create Shared Board* makes a board for you and the users
+  you pick, one per combination of people: its members all see and edit it, and nobody else
+  can open it. The buttons above the board switch between them.
 - **Calendar.** Month, week and day views of your Google calendars, with full two-way sync:
   create, move, resize, edit and delete, including one occurrence or the whole series of a
   recurring event.

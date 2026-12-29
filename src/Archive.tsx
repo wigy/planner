@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import type { Label, Me, Ticket } from '../shared/types.ts'
 import { api } from './api.ts'
+import { type Place, placeApi, placeHref, sharedWith } from './places.ts'
 import { TicketModal } from './TicketModal.tsx'
 
-export function Archive({ me, ownerId }: { me: Me; ownerId: number }) {
-  const readOnly = ownerId !== me.id
+export function Archive({ me, place }: { me: Me; place: Place }) {
+  const readOnly = place.kind === 'user' && place.id !== me.id
+  const base = placeApi(place)
   const [q, setQ] = useState('')
   const [offset, setOffset] = useState(0)
   const [data, setData] = useState<{ tickets: Ticket[]; total: number }>({ tickets: [], total: 0 })
@@ -14,23 +16,28 @@ export function Archive({ me, ownerId }: { me: Me; ownerId: number }) {
 
   useEffect(() => {
     const t = setTimeout(() => {
-      api.get<{ tickets: Ticket[]; total: number }>(`/api/users/${ownerId}/archive?q=${encodeURIComponent(q)}&offset=${offset}`).then(setData, (e) => setError(e.message))
+      api.get<{ tickets: Ticket[]; total: number }>(`${base}/archive?q=${encodeURIComponent(q)}&offset=${offset}`).then(setData, (e) => setError(e.message))
     }, 200)
     return () => clearTimeout(t)
-  }, [ownerId, q, offset])
+  }, [base, q, offset])
   useEffect(() => {
-    api.get<Label[]>(`/api/users/${ownerId}/labels`).then(setLabels)
-  }, [ownerId])
+    api.get<Label[]>(`${base}/labels`).then(setLabels, (e) => setError(e.message))
+  }, [base])
   const labelById = new Map(labels.map((l) => [l.id, l]))
 
   return (
     <div className="page">
       <div className="toolbar">
         <h1>Archive</h1>
-        <select value={ownerId} onChange={(e) => (location.hash = Number(e.target.value) === me.id ? '#/archive' : `#/archive/${e.target.value}`)}>
-          <option value={me.id}>My archive</option>
+        <select aria-label="Whose archive" value={placeHref('archive', me, place)} onChange={(e) => (location.hash = e.target.value)}>
+          <option value="#/archive">My archive</option>
+          {me.boards.map((b) => (
+            <option key={`shared-${b.id}`} value={placeHref('archive', me, { kind: 'shared', id: b.id })}>
+              Shared with {sharedWith(me, b)}
+            </option>
+          ))}
           {me.others.map((o) => (
-            <option key={o.id} value={o.id}>
+            <option key={o.id} value={placeHref('archive', me, { kind: 'user', id: o.id })}>
               {o.name}'s archive (read-only)
             </option>
           ))}

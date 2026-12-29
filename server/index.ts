@@ -5,6 +5,8 @@
 //            POST /api/logout, GET /api/me
 // Board:     GET  /api/users/:id/board        (anyone logged in; the other board is read-only)
 //            GET  /api/users/:id/archive?q=&offset=
+//            POST /api/boards {users}         (a shared board with them; the existing one if there is one)
+//            GET  /api/boards/:id/board|archive|labels (as for users; members only)
 //            GET  /api/users/:id/labels, POST /api/labels, PATCH|DELETE /api/labels/:id
 //            POST /api/tickets, GET|PATCH /api/tickets/:id
 //            POST /api/tickets/:id/comments, POST /api/tickets/:id/restore
@@ -31,7 +33,7 @@ import { extname, join, normalize, resolve } from 'node:path'
 import { parseRounding } from '../shared/rounding.ts'
 import type { Me } from '../shared/types.ts'
 import { acceptTokens, accountsOf, allUsers, apiFactory, getUser } from './accounts.ts'
-import { addComment, archiveDone, archivedTickets, boardTickets, createLabel, createTicket, deleteLabel, listLabels, restoreTicket, ticketDetail, updateLabel, updateTicket } from './board.ts'
+import { addComment, archiveDone, archivedTickets, boardTickets, checkReadable, createLabel, createSharedBoard, createTicket, deleteLabel, listLabels, type Place, restoreTicket, sharedBoards, ticketDetail, updateLabel, updateTicket } from './board.ts'
 import { bookEvent, calendarJson, createEvent, deleteEvent, occurrences, sendToBookkeeping, unknownHashtags, updateEvent, userCalendars } from './calendar.ts'
 import { openDb, run } from './db.ts'
 import { exerciseFeed, FeedError } from './exercises.ts'
@@ -220,18 +222,21 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
 
   if (path === '/api/me' && method === 'GET') {
     const user = getUser(db, userId)!
-    const out: Me = { ...user, accounts: accountsOf(db, userId), others: allUsers(db).filter((u) => u.id !== userId), googleConfigured: !!oauth, exercisesConfigured: !!exercises, newsConfigured: newsConfigured(), notificationsConfigured: notificationsFor(user.email) }
+    const out: Me = { ...user, accounts: accountsOf(db, userId), others: allUsers(db).filter((u) => u.id !== userId), boards: sharedBoards(db, userId), googleConfigured: !!oauth, exercisesConfigured: !!exercises, newsConfigured: newsConfigured(), notificationsConfigured: notificationsFor(user.email) }
     return json(res, 200, out)
   }
 
   // ---- board
-  if (seg[0] === 'users' && seg.length === 3) {
-    const owner = int(seg[1])
-    if (!getUser(db, owner)) throw new NotFound()
-    if (seg[2] === 'board' && method === 'GET') return json(res, 200, boardTickets(db, owner))
-    if (seg[2] === 'labels' && method === 'GET') return json(res, 200, listLabels(db, owner))
+  if (path === '/api/boards' && method === 'POST') return json(res, 200, createSharedBoard(db, userId, (await body(req)).users))
+  if ((seg[0] === 'users' || seg[0] === 'boards') && seg.length === 3) {
+    const id = int(seg[1])
+    if (seg[0] === 'users' && !getUser(db, id)) throw new NotFound()
+    const place: Place = seg[0] === 'users' ? id : { board: id }
+    checkReadable(db, userId, place)
+    if (seg[2] === 'board' && method === 'GET') return json(res, 200, boardTickets(db, place))
+    if (seg[2] === 'labels' && method === 'GET') return json(res, 200, listLabels(db, place))
     if (seg[2] === 'archive' && method === 'GET') {
-      return json(res, 200, archivedTickets(db, owner, url.searchParams.get('q') ?? '', 100, Number(url.searchParams.get('offset') ?? 0) || 0))
+      return json(res, 200, archivedTickets(db, place, url.searchParams.get('q') ?? '', 100, Number(url.searchParams.get('offset') ?? 0) || 0))
     }
   }
   if (path === '/api/labels' && method === 'POST') return json(res, 200, createLabel(db, userId, await body(req)))
@@ -245,11 +250,11 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
   if (path === '/api/tickets' && method === 'POST') return json(res, 200, createTicket(db, userId, await body(req)))
   if (seg[0] === 'tickets' && seg.length >= 2) {
     const id = int(seg[1])
-    if (seg.length === 2 && method === 'GET') return json(res, 200, ticketDetail(db, id))
+    if (seg.length === 2 && method === 'GET') return json(res, 200, ticketDetail(db, userId, id))
     if (seg.length === 2 && method === 'PATCH') return json(res, 200, updateTicket(db, userId, id, await body(req)))
     if (seg[2] === 'comments' && method === 'POST') {
       addComment(db, userId, id, (await body(req)).body)
-      return json(res, 200, ticketDetail(db, id))
+      return json(res, 200, ticketDetail(db, userId, id))
     }
     if (seg[2] === 'restore' && method === 'POST') return json(res, 200, restoreTicket(db, userId, id, (await body(req)).col ?? 'p2'))
   }

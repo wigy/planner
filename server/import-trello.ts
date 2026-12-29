@@ -117,7 +117,7 @@ tx(db, () => {
   const label = (name: string, hex: string): number => {
     const key = name.toLowerCase()
     if (labelIds.has(key)) return labelIds.get(key)!
-    let row = get<{ id: number }>(db, 'SELECT id FROM labels WHERE user_id = ? AND name = ?', user.id, name)
+    let row = get<{ id: number }>(db, 'SELECT id FROM labels WHERE user_id = ? AND board_id IS NULL AND name = ?', user.id, name)
     if (!row) {
       const r = run(db, 'INSERT INTO labels (user_id, name, color) VALUES (?, ?, ?)', user.id, name, hex)
       row = { id: Number(r.lastInsertRowid) }

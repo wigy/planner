@@ -1,15 +1,30 @@
 // The todo board: tickets with no time, never written to Google. Each user has
-// their own board; the other user's board can be read, never written, and that is
-// enforced here rather than only in the UI.
+// their own board; the other user's board can be read, never written. A shared
+// board is read and written by its members, and does not exist for anyone else.
+// That is enforced here rather than only in the UI.
 
-import { ARCHIVE_AFTER_MS, COLUMNS, type Column, type Label, type Ticket, type TicketDetail } from '../shared/types.ts'
+import { ARCHIVE_AFTER_MS, COLUMNS, type Column, type Label, type SharedBoard, type Ticket, type TicketDetail } from '../shared/types.ts'
+import { allUsers } from './accounts.ts'
 import { all, type Db, get, now, run, tx } from './db.ts'
 import { Forbidden, Invalid, NotFound } from './errors.ts'
 import type { Notifier } from './notify.ts'
 
+/** Whose cards: a user's own board, by user id, or a shared board. */
+export type Place = number | { board: number }
+
+/** The condition that picks a place's rows of `tickets` or `labels`, with its one parameter. */
+function within(p: Place): [sql: string, id: number] {
+  return typeof p === 'number' ? ['user_id = ? AND board_id IS NULL', p] : ['board_id = ?', p.board]
+}
+
+function placeOf(r: { user_id: number; board_id: number | null }): Place {
+  return r.board_id === null ? r.user_id : { board: r.board_id }
+}
+
 type TicketRow = {
   id: number
   user_id: number
+  board_id: number | null
   title: string
   description: string
   col: Column
@@ -34,6 +49,7 @@ function json(r: TicketRow): Ticket {
   return {
     id: r.id,
     userId: r.user_id,
+    boardId: r.board_id,
     title: r.title,
     description: r.description,
     col: r.col,
@@ -54,14 +70,75 @@ function event(db: Db, ticketId: number, userId: number | null, kind: string, pa
   run(db, 'INSERT INTO ticket_events (ticket_id, user_id, kind, payload_json, at) VALUES (?,?,?,?,?)', ticketId, userId, kind, JSON.stringify(payload), at)
 }
 
-/** Readable by anyone logged in: both users can see both boards. */
-export function boardTickets(db: Db, ownerId: number): Ticket[] {
-  return all<TicketRow>(db, `${SELECT} WHERE t.user_id = ? AND t.archived_at IS NULL ORDER BY t.col, t.position`, ownerId).map(json)
+// ---- shared boards -----------------------------------------------------
+
+/** The shared boards a user is a member of. */
+export function sharedBoards(db: Db, userId: number): SharedBoard[] {
+  const users = new Map(allUsers(db).map((u) => [u.id, u]))
+  const rows = all<{ board_id: number; user_id: number }>(
+    db,
+    'SELECT board_id, user_id FROM board_members WHERE board_id IN (SELECT board_id FROM board_members WHERE user_id = ?) ORDER BY board_id, user_id',
+    userId,
+  )
+  const boards = new Map<number, SharedBoard>()
+  for (const r of rows) {
+    const b = boards.get(r.board_id) ?? { id: r.board_id, members: [] }
+    b.members.push(users.get(r.user_id)!)
+    boards.set(r.board_id, b)
+  }
+  return [...boards.values()]
 }
 
-export function archivedTickets(db: Db, ownerId: number, q: string, limit = 200, offset = 0): { tickets: Ticket[]; total: number } {
+/** The board shared by the user and the others given: the one they already have, or a new one. */
+export function createSharedBoard(db: Db, userId: number, others: unknown): SharedBoard {
+  if (!Array.isArray(others)) throw new Invalid('users is a list')
+  const known = new Set(allUsers(db).map((u) => u.id))
+  if (others.some((u) => !known.has(u))) throw new Invalid('no such user')
+  const members = [...new Set<number>([userId, ...others])].sort((a, b) => a - b)
+  if (members.length < 2) throw new Invalid('pick someone to share the board with')
+  const key = members.join()
+  const id =
+    get<{ id: number }>(db, 'SELECT id FROM boards WHERE member_key = ?', key)?.id ??
+    tx(db, () => {
+      const id = Number(run(db, 'INSERT INTO boards (member_key, created_at) VALUES (?, ?)', key, now()).lastInsertRowid)
+      for (const m of members) run(db, 'INSERT INTO board_members (board_id, user_id) VALUES (?, ?)', id, m)
+      return id
+    })
+  return sharedBoards(db, userId).find((b) => b.id === id)!
+}
+
+function isMember(db: Db, boardId: number, userId: number): boolean {
+  return !!get(db, 'SELECT 1 FROM board_members WHERE board_id = ? AND user_id = ?', boardId, userId)
+}
+
+/** Throws unless the user may read the place: anyone may read a user's own board, only members a shared one. */
+export function checkReadable(db: Db, userId: number, place: Place) {
+  if (typeof place === 'number') return
+  if (!isMember(db, place.board, userId)) throw new NotFound('no such board')
+}
+
+/** The place a new card or label goes to: the shared board given, or the user's own. */
+function target(db: Db, userId: number, boardId: unknown): Place {
+  if (boardId === undefined || boardId === null) return userId
+  if (!Number.isInteger(boardId)) throw new Invalid('bad board')
+  const place = { board: boardId as number }
+  checkReadable(db, userId, place)
+  return place
+}
+
+// ---- tickets -----------------------------------------------------------
+
+/** Does not check who asks: see checkReadable. */
+export function boardTickets(db: Db, place: Place): Ticket[] {
+  const [where, id] = within(place)
+  return all<TicketRow>(db, `${SELECT} WHERE ${where} AND t.archived_at IS NULL ORDER BY t.col, t.position`, id).map(json)
+}
+
+/** Does not check who asks: see checkReadable. */
+export function archivedTickets(db: Db, place: Place, q: string, limit = 200, offset = 0): { tickets: Ticket[]; total: number } {
   const like = `%${q.replace(/[%_\\]/g, (c) => '\\' + c)}%`
-  const where = `t.user_id = ? AND t.archived_at IS NOT NULL AND (? = '' OR t.title LIKE ? ESCAPE '\\' OR t.description LIKE ? ESCAPE '\\')`
+  const [mine, ownerId] = within(place)
+  const where = `${mine} AND t.archived_at IS NOT NULL AND (? = '' OR t.title LIKE ? ESCAPE '\\' OR t.description LIKE ? ESCAPE '\\')`
   const total = get<{ n: number }>(db, `SELECT count(*) AS n FROM tickets t WHERE ${where}`, ownerId, q, like, like)!.n
   const tickets = all<TicketRow>(db, `${SELECT} WHERE ${where} ORDER BY t.archived_at DESC LIMIT ? OFFSET ?`, ownerId, q, like, like, limit, offset).map(json)
   return { tickets, total }
@@ -73,14 +150,21 @@ function row(db: Db, id: number): TicketRow {
   return r
 }
 
-function own(db: Db, userId: number, id: number): TicketRow {
+/** A ticket the user may read. One on a shared board of others is not found, rather than forbidden. */
+function readable(db: Db, userId: number, id: number): TicketRow {
   const r = row(db, id)
-  if (r.user_id !== userId) throw new Forbidden("the other user's board is read-only")
+  if (r.board_id !== null && !isMember(db, r.board_id, userId)) throw new NotFound('no such ticket')
   return r
 }
 
-export function ticketDetail(db: Db, id: number): TicketDetail {
-  const r = row(db, id)
+function writable(db: Db, userId: number, id: number): TicketRow {
+  const r = readable(db, userId, id)
+  if (r.board_id === null && r.user_id !== userId) throw new Forbidden("the other user's board is read-only")
+  return r
+}
+
+export function ticketDetail(db: Db, userId: number, id: number): TicketDetail {
+  const r = readable(db, userId, id)
   const commentList = all<{ id: number; user_id: number; name: string; body: string; created_at: string }>(
     db,
     'SELECT c.id, c.user_id, u.name, c.body, c.created_at FROM ticket_comments c JOIN users u ON u.id = c.user_id WHERE c.ticket_id = ? ORDER BY c.created_at, c.id',
@@ -99,19 +183,21 @@ function checkCol(c: unknown): Column {
   return c as Column
 }
 
-function endPosition(db: Db, userId: number, col: Column): number {
-  const r = get<{ p: number | null }>(db, 'SELECT max(position) AS p FROM tickets WHERE user_id = ? AND col = ? AND archived_at IS NULL', userId, col)
+function endPosition(db: Db, place: Place, col: Column): number {
+  const [where, id] = within(place)
+  const r = get<{ p: number | null }>(db, `SELECT max(position) AS p FROM tickets WHERE ${where} AND col = ? AND archived_at IS NULL`, id, col)
   return (r?.p ?? 0) + 1024
 }
 
-export function createTicket(db: Db, userId: number, input: { title?: unknown; description?: unknown; col?: unknown }): Ticket {
+export function createTicket(db: Db, userId: number, input: { title?: unknown; description?: unknown; col?: unknown; boardId?: unknown }): Ticket {
+  const place = target(db, userId, input.boardId)
   const title = typeof input.title === 'string' ? input.title.trim() : ''
   if (!title) throw new Invalid('title required')
   const col = input.col === undefined ? 'p2' : checkCol(input.col)
   const t = now()
   const id = tx(db, () => {
-    const r = run(db, 'INSERT INTO tickets (user_id, title, description, col, position, done_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)',
-      userId, title, typeof input.description === 'string' ? input.description : '', col, endPosition(db, userId, col), col === 'done' ? t : null, t, t)
+    const r = run(db, 'INSERT INTO tickets (user_id, board_id, title, description, col, position, done_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      userId, typeof place === 'number' ? null : place.board, title, typeof input.description === 'string' ? input.description : '', col, endPosition(db, place, col), col === 'done' ? t : null, t, t)
     const id = Number(r.lastInsertRowid)
     event(db, id, userId, 'created', { col })
     return id
@@ -136,8 +222,9 @@ export type TicketPatch = {
 }
 
 /** The card that ticket `id` is to wait for: open, on the same board, and not itself waiting for `id`. */
-function blocker(db: Db, userId: number, id: number, value: unknown): TicketRow {
-  const by = get<TicketRow>(db, `${SELECT} WHERE t.id = ? AND t.user_id = ? AND t.archived_at IS NULL AND t.col <> 'done'`, Number(value), userId)
+function blocker(db: Db, place: Place, id: number, value: unknown): TicketRow {
+  const [where, placeId] = within(place)
+  const by = get<TicketRow>(db, `${SELECT} WHERE t.id = ? AND ${where} AND t.archived_at IS NULL AND t.col <> 'done'`, Number(value), placeId)
   if (!by) throw new Invalid('no such open ticket')
   // Cards waiting for each other in a ring would never be released.
   for (let t: TicketRow | null = by; t; t = t.blocked_by === null ? null : row(db, t.blocked_by)) {
@@ -155,8 +242,10 @@ function release(db: Db, userId: number, id: number, title: string, t: string) {
 }
 
 export function updateTicket(db: Db, userId: number, id: number, p: TicketPatch): Ticket {
-  const old = own(db, userId, id)
+  const old = writable(db, userId, id)
   if (old.archived_at) throw new Invalid('restore the ticket before changing it')
+  const place = placeOf(old)
+  const [where, placeId] = within(place)
   tx(db, () => {
     const t = now()
     if (p.title !== undefined) {
@@ -178,7 +267,7 @@ export function updateTicket(db: Db, userId: number, id: number, p: TicketPatch)
       const col = p.col === undefined ? old.col : checkCol(p.col)
       const neighbour = (v: unknown) => {
         if (v === null || v === undefined) return null
-        const n = get<{ position: number }>(db, 'SELECT position FROM tickets WHERE id = ? AND user_id = ? AND col = ? AND archived_at IS NULL', Number(v), userId, col)
+        const n = get<{ position: number }>(db, `SELECT position FROM tickets WHERE id = ? AND ${where} AND col = ? AND archived_at IS NULL`, Number(v), placeId, col)
         return n ? n.position : null
       }
       const a = neighbour(p.after)
@@ -187,7 +276,7 @@ export function updateTicket(db: Db, userId: number, id: number, p: TicketPatch)
       if (a !== null && b !== null) position = (a + b) / 2
       else if (a !== null) position = a + 1024
       else if (b !== null) position = b - 1024
-      else position = endPosition(db, userId, col)
+      else position = endPosition(db, place, col)
       run(db, 'UPDATE tickets SET col = ?, position = ? WHERE id = ?', col, position, id)
       if (col !== old.col) {
         // Done starts the 48-hour archive clock; leaving Done stops it.
@@ -198,8 +287,8 @@ export function updateTicket(db: Db, userId: number, id: number, p: TicketPatch)
     }
     if (p.labels !== undefined) {
       if (!Array.isArray(p.labels)) throw new Invalid('labels is a list')
-      const mine = new Set(all<{ id: number }>(db, 'SELECT id FROM labels WHERE user_id = ?', userId).map((l) => l.id))
-      const next = [...new Set(p.labels.map(Number))].filter((l) => mine.has(l))
+      const usable = new Set(all<{ id: number }>(db, `SELECT id FROM labels WHERE ${where}`, placeId).map((l) => l.id))
+      const next = [...new Set(p.labels.map(Number))].filter((l) => usable.has(l))
       const prev = old.labels ? old.labels.split(',').map(Number) : []
       run(db, 'DELETE FROM ticket_labels WHERE ticket_id = ?', id)
       for (const l of next) run(db, 'INSERT INTO ticket_labels (ticket_id, label_id) VALUES (?, ?)', id, l)
@@ -216,7 +305,7 @@ export function updateTicket(db: Db, userId: number, id: number, p: TicketPatch)
       let by = p.blocked ? old.blocked_by : null
       let byTitle = old.blocked_by_title
       if (p.blocked && p.blockedBy !== undefined) {
-        const b = p.blockedBy === null ? null : blocker(db, userId, id, p.blockedBy)
+        const b = p.blockedBy === null ? null : blocker(db, place, id, p.blockedBy)
         by = b?.id ?? null
         byTitle = b?.title ?? null
       }
@@ -237,7 +326,7 @@ function insertComment(db: Db, userId: number, id: number, body: string, t: stri
 }
 
 export function addComment(db: Db, userId: number, id: number, body: unknown) {
-  own(db, userId, id)
+  writable(db, userId, id)
   if (typeof body !== 'string' || !body.trim()) throw new Invalid('comment is empty')
   const t = now()
   tx(db, () => {
@@ -248,12 +337,12 @@ export function addComment(db: Db, userId: number, id: number, body: unknown) {
 
 /** Brings an archived ticket back, to the end of the column given (P2 by default). */
 export function restoreTicket(db: Db, userId: number, id: number, col: unknown = 'p2'): Ticket {
-  const old = own(db, userId, id)
+  const old = writable(db, userId, id)
   if (!old.archived_at) return json(old)
   const c = checkCol(col)
   tx(db, () => {
     run(db, 'UPDATE tickets SET archived_at = NULL, done_at = ?, col = ?, position = ?, updated_at = ? WHERE id = ?',
-      c === 'done' ? now() : null, c, endPosition(db, userId, c), now(), id)
+      c === 'done' ? now() : null, c, endPosition(db, placeOf(old), c), now(), id)
     event(db, id, userId, 'restored', { to: c })
   })
   return json(row(db, id))
@@ -277,23 +366,34 @@ export function archiveDone(db: Db, notify: Notifier, at = new Date()): number {
 
 // ---- labels ------------------------------------------------------------
 
-export function listLabels(db: Db, ownerId: number): Label[] {
-  return all<Label>(db, 'SELECT id, name, color FROM labels WHERE user_id = ? ORDER BY name COLLATE NOCASE', ownerId)
+/** Does not check who asks: see checkReadable. */
+export function listLabels(db: Db, place: Place): Label[] {
+  const [where, id] = within(place)
+  return all<Label>(db, `SELECT id, name, color FROM labels WHERE ${where} ORDER BY name COLLATE NOCASE`, id)
 }
 
-export function createLabel(db: Db, userId: number, input: { name?: unknown; color?: unknown }): Label {
+export function createLabel(db: Db, userId: number, input: { name?: unknown; color?: unknown; boardId?: unknown }): Label {
+  const place = target(db, userId, input.boardId)
+  const [where, placeId] = within(place)
   const name = typeof input.name === 'string' ? input.name.trim() : ''
   if (!name) throw new Invalid('name required')
   const color = typeof input.color === 'string' && /^#[0-9a-f]{6}$/i.test(input.color) ? input.color : '#64748b'
-  const existing = get<Label>(db, 'SELECT id, name, color FROM labels WHERE user_id = ? AND name = ?', userId, name)
+  const existing = get<Label>(db, `SELECT id, name, color FROM labels WHERE ${where} AND name = ?`, placeId, name)
   if (existing) return existing
-  const r = run(db, 'INSERT INTO labels (user_id, name, color) VALUES (?,?,?)', userId, name, color)
+  const r = run(db, 'INSERT INTO labels (user_id, board_id, name, color) VALUES (?,?,?,?)', userId, typeof place === 'number' ? null : place.board, name, color)
   return { id: Number(r.lastInsertRowid), name, color }
 }
 
+/** A label the user may change: their own, or one of a shared board they are on. */
+function editableLabel(db: Db, userId: number, id: number): Label {
+  const l = get<Label & { user_id: number; board_id: number | null }>(db, 'SELECT * FROM labels WHERE id = ?', id)
+  const ok = l && (l.board_id === null ? l.user_id === userId : isMember(db, l.board_id, userId))
+  if (!ok) throw new NotFound('no such label')
+  return l
+}
+
 export function updateLabel(db: Db, userId: number, id: number, input: { name?: unknown; color?: unknown }): Label {
-  const old = get<Label & { user_id: number }>(db, 'SELECT * FROM labels WHERE id = ?', id)
-  if (!old || old.user_id !== userId) throw new NotFound('no such label')
+  const old = editableLabel(db, userId, id)
   const name = typeof input.name === 'string' && input.name.trim() ? input.name.trim() : old.name
   const color = typeof input.color === 'string' && /^#[0-9a-f]{6}$/i.test(input.color) ? input.color : old.color
   run(db, 'UPDATE labels SET name = ?, color = ? WHERE id = ?', name, color, id)
@@ -301,6 +401,6 @@ export function updateLabel(db: Db, userId: number, id: number, input: { name?: 
 }
 
 export function deleteLabel(db: Db, userId: number, id: number) {
-  const r = run(db, 'DELETE FROM labels WHERE id = ? AND user_id = ?', id, userId)
-  if (r.changes === 0) throw new NotFound('no such label')
+  editableLabel(db, userId, id)
+  run(db, 'DELETE FROM labels WHERE id = ?', id)
 }

@@ -12,6 +12,7 @@ import { Today } from './Today.tsx'
 import { localDate, onHoursChanged } from './hours.ts'
 import { SHORTCUTS, useKeys } from './keys.ts'
 import { Modal } from './Modal.tsx'
+import { parsePlace, placeApi } from './places.ts'
 
 function useHash(): string {
   const [hash, setHash] = useState(location.hash.slice(1) || '/today')
@@ -137,16 +138,18 @@ export function App() {
   }, [])
   useEffect(reload, [reload])
 
-  if (loadError) return <div className="login"><p className="error">{loadError}</p></div>
+  // A failed refresh later on keeps the page that is open.
+  if (loadError && !me) return <div className="login"><p className="error">{loadError}</p></div>
   if (me === undefined) return <div className="login"><p className="muted">Loading…</p></div>
   if (me === null) return <Login />
 
-  const [, page, arg] = hash.split('/')
-  return <Shell me={me} page={page} arg={arg} setMe={setMe} reload={reload} />
+  const [, page, ...args] = hash.split('/')
+  return <Shell me={me} page={page} args={args} setMe={setMe} reload={reload} />
 }
 
-function Shell({ me, page, arg, setMe, reload }: { me: Me; page: string; arg: string | undefined; setMe: (m: Me | null) => void; reload: () => void }) {
+function Shell({ me, page, args, setMe, reload }: { me: Me; page: string; args: string[]; setMe: (m: Me | null) => void; reload: () => void }) {
   const [help, setHelp] = useState(false)
+  const place = parsePlace(me, args)
   useKeys((key) => {
     const go: Record<string, string> = { h: '#/today', b: '#/board', c: '#/calendar', p: '#/projects', r: '#/reports' }
     if (go[key]) {
@@ -193,8 +196,8 @@ function Shell({ me, page, arg, setMe, reload }: { me: Me; page: string; arg: st
       )}
       <main className={`page-${page}`}>
         {page === 'today' && <Today me={me} />}
-        {page === 'board' && <Board me={me} ownerId={arg ? Number(arg) : me.id} />}
-        {page === 'archive' && <Archive me={me} ownerId={arg ? Number(arg) : me.id} />}
+        {page === 'board' && <Board key={placeApi(place)} me={me} place={place} onBoardsChange={reload} />}
+        {page === 'archive' && <Archive key={placeApi(place)} me={me} place={place} />}
         {page === 'calendar' && <CalendarView me={me} />}
         {page === 'projects' && <Projects />}
         {page === 'reports' && <Reports me={me} />}

@@ -469,6 +469,7 @@ main {
 }
 .segmented {
   display: inline-flex;
+  flex-wrap: wrap;
   background: var(--frost-deep);
   border-radius: var(--r-control);
   padding: 3px;
@@ -727,6 +728,18 @@ main {
 .block-form label {
   display: block;
   margin: 14px 0;
+}
+.share-form fieldset {
+  margin: 14px 0;
+  padding: 0;
+  border: 0;
+}
+.share-form legend {
+  padding: 0;
+}
+.share-form label {
+  display: block;
+  margin-top: 10px;
 }
 .block-form textarea,
 .block-form select {

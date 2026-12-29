@@ -6,6 +6,14 @@
 
 import { DatabaseSync } from 'node:sqlite'
 
+const LABELS = `
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  board_id INTEGER REFERENCES boards(id),   -- the shared board it belongs to; null for the user's own
+  name TEXT NOT NULL,
+  color TEXT NOT NULL DEFAULT '#64748b'
+`
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,
@@ -79,16 +87,22 @@ CREATE TABLE IF NOT EXISTS locked_months (
   locked_at TEXT NOT NULL,
   PRIMARY KEY (user_id, month)
 );
-CREATE TABLE IF NOT EXISTS labels (
+-- Shared boards. A user's own board has no row here: its cards have a null board_id.
+CREATE TABLE IF NOT EXISTS boards (
   id INTEGER PRIMARY KEY,
-  user_id INTEGER NOT NULL REFERENCES users(id),
-  name TEXT NOT NULL,
-  color TEXT NOT NULL DEFAULT '#64748b',
-  UNIQUE (user_id, name)
+  member_key TEXT NOT NULL UNIQUE,          -- the member ids in order, "1,2": one board per combination
+  created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS board_members (
+  board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  PRIMARY KEY (board_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS labels (${LABELS});
 CREATE TABLE IF NOT EXISTS tickets (
   id INTEGER PRIMARY KEY,
-  user_id INTEGER NOT NULL REFERENCES users(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),  -- the board's owner; on a shared board, the card's author
+  board_id INTEGER REFERENCES boards(id),   -- the shared board; null on the user's own
   title TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   col TEXT NOT NULL,                        -- p1 | p2 | p3 | p4 | done
@@ -154,13 +168,37 @@ export function openDb(file: string): Db {
 const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ['tickets', 'blocked', 'INTEGER NOT NULL DEFAULT 0'],
   ['tickets', 'blocked_by', 'INTEGER REFERENCES tickets(id)'],
+  ['tickets', 'board_id', 'INTEGER REFERENCES boards(id)'],
 ]
 
+/** Indexes on added columns, so they can only be made after the migration. */
+const LATE_INDEXES = `
+CREATE INDEX IF NOT EXISTS tickets_shared ON tickets (board_id, archived_at, col, position);
+CREATE UNIQUE INDEX IF NOT EXISTS labels_own ON labels (user_id, name) WHERE board_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS labels_shared ON labels (board_id, name) WHERE board_id IS NOT NULL;
+`
+
 function migrate(db: Db) {
+  const has = (table: string, column: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column)
   for (const [table, column, definition] of ADDED_COLUMNS) {
-    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]
-    if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
+    if (!has(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
   }
+  if (!has('labels', 'board_id')) {
+    // The old table was UNIQUE (user_id, name), which SQLite can only drop by rebuilding it.
+    // Foreign keys are off meanwhile, or dropping it would empty ticket_labels.
+    db.exec('PRAGMA foreign_keys = OFF')
+    try {
+      tx(db, () =>
+        db.exec(`CREATE TABLE labels_new (${LABELS});
+          INSERT INTO labels_new (id, user_id, name, color) SELECT id, user_id, name, color FROM labels;
+          DROP TABLE labels;
+          ALTER TABLE labels_new RENAME TO labels;`),
+      )
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON')
+    }
+  }
+  db.exec(LATE_INDEXES)
 }
 
 export function now(): string {

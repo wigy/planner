@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { COLUMN_NAMES, COLUMNS, type Column, type Label, type Me, type Ticket } from '../shared/types.ts'
 import { api } from './api.ts'
 import { useKeys } from './keys.ts'
+import { type Place, placeApi, placeHref, sharedWith } from './places.ts'
+import { ShareDialog } from './ShareDialog.tsx'
 import { TicketModal } from './TicketModal.tsx'
 import { withSaved } from './tickets.ts'
 
@@ -36,12 +38,16 @@ const COLUMN_HINTS: Record<Column, string> = {
   done: 'Archived after 48 hours',
 }
 
-export function Board({ me, ownerId }: { me: Me; ownerId: number }) {
-  const readOnly = ownerId !== me.id
+export function Board({ me, place, onBoardsChange }: { me: Me; place: Place; onBoardsChange: () => void }) {
+  const shared = place.kind === 'shared'
+  const mine = !shared && place.id === me.id
+  const readOnly = !shared && !mine
+  const base = placeApi(place)
   const [tickets, setTickets] = useState<Ticket[]>([])
   const [labels, setLabels] = useState<Label[]>([])
   const [error, setError] = useState('')
   const [open, setOpen] = useState<number | null>(null)
+  const [sharing, setSharing] = useState(false)
   const [filter, setFilter] = useState<number | null>(null)
   const [dragging, setDragging] = useState<Ticket | null>(null)
   // A mouse drags at once; a finger holds a moment first, so a swipe still scrolls the board.
@@ -51,25 +57,27 @@ export function Board({ me, ownerId }: { me: Me; ownerId: number }) {
   )
 
   const load = useCallback(() => {
-    Promise.all([api.get<Ticket[]>(`/api/users/${ownerId}/board`), api.get<Label[]>(`/api/users/${ownerId}/labels`)])
+    Promise.all([api.get<Ticket[]>(`${base}/board`), api.get<Label[]>(`${base}/labels`)])
       .then(([t, l]) => {
         setTickets(t)
         setLabels(l)
         setError('')
       })
       .catch((e) => setError(e.message))
-  }, [ownerId])
+  }, [base])
   useEffect(load, [load])
+  // Someone may have shared a board with us since the app was opened.
+  useEffect(onBoardsChange, [onBoardsChange])
   useEffect(() => {
-    // Keep the other board fresh when looking at it; ours changes only by us.
-    const t = setInterval(load, readOnly ? 30_000 : 120_000)
+    // Keep a board others change fresh when looking at it; ours changes only by us.
+    const t = setInterval(load, mine ? 120_000 : 30_000)
     return () => clearInterval(t)
-  }, [load, readOnly])
+  }, [load, mine])
 
   const labelById = useMemo(() => new Map(labels.map((l) => [l.id, l])), [labels])
   const shown = filter ? tickets.filter((t) => t.labels.includes(filter)) : tickets
   const byCol = (col: Column) => shown.filter((t) => t.col === col).sort((a, b) => a.position - b.position)
-  const owner = ownerId === me.id ? null : me.others.find((o) => o.id === ownerId)
+  const owner = readOnly ? me.others.find((o) => o.id === place.id) : null
   useKeys((key) => {
     if (key !== 'n' || readOnly) return
     document.getElementById('add-p1')?.focus()
@@ -116,18 +124,27 @@ export function Board({ me, ownerId }: { me: Me; ownerId: number }) {
   return (
     <div className="board-page">
       <div className="toolbar">
-        {me.others.length > 0 && (
+        {me.others.length + me.boards.length > 0 && (
           <div className="segmented" role="group" aria-label="Whose board">
-            <a href="#/board" className={readOnly ? '' : 'on'} aria-current={readOnly ? undefined : 'page'}>
+            <a href="#/board" className={mine ? 'on' : ''} aria-current={mine ? 'page' : undefined}>
               My board
             </a>
+            {me.boards.map((b) => {
+              const on = shared && b.id === place.id
+              return (
+                <a key={`shared-${b.id}`} href={placeHref('board', me, { kind: 'shared', id: b.id })} className={on ? 'on' : ''} aria-current={on ? 'page' : undefined}>
+                  Shared with {sharedWith(me, b)}
+                </a>
+              )
+            })}
             {me.others.map((o) => (
-              <a key={o.id} href={`#/board/${o.id}`} className={o.id === ownerId ? 'on' : ''} aria-current={o.id === ownerId ? 'page' : undefined}>
+              <a key={o.id} href={`#/board/${o.id}`} className={o === owner ? 'on' : ''} aria-current={o === owner ? 'page' : undefined}>
                 {o.name}
               </a>
             ))}
           </div>
         )}
+        <button onClick={() => setSharing(true)}>Create Shared Board</button>
         <select aria-label="Show cards with label" value={filter ?? ''} onChange={(e) => setFilter(e.target.value ? Number(e.target.value) : null)}>
           <option value="">All labels</option>
           {labels.map((l) => (
@@ -136,7 +153,7 @@ export function Board({ me, ownerId }: { me: Me; ownerId: number }) {
             </option>
           ))}
         </select>
-        <a className="button quiet" href={owner ? `#/archive/${ownerId}` : '#/archive'}>
+        <a className="button quiet" href={placeHref('archive', me, place)}>
           Archive
         </a>
         {readOnly && <span className="pill">You can look at {owner?.name ?? 'this'}'s board but not change it</span>}
@@ -154,7 +171,7 @@ export function Board({ me, ownerId }: { me: Me; ownerId: number }) {
               onOpen={setOpen}
               onMove={move}
               onAdd={async (title) => {
-                const t = await api.post<Ticket>('/api/tickets', { title, col })
+                const t = await api.post<Ticket>('/api/tickets', { title, col, boardId: shared ? place.id : null })
                 setTickets((ts) => [...ts, t])
               }}
             />
@@ -162,6 +179,17 @@ export function Board({ me, ownerId }: { me: Me; ownerId: number }) {
         </div>
         <DragOverlay>{dragging && <Card ticket={dragging} labelById={labelById} overlay />}</DragOverlay>
       </DndContext>
+      {sharing && (
+        <ShareDialog
+          me={me}
+          onClose={() => setSharing(false)}
+          onDone={(b) => {
+            setSharing(false)
+            onBoardsChange()
+            location.hash = placeHref('board', me, { kind: 'shared', id: b.id })
+          }}
+        />
+      )}
       {open !== null && (
         <TicketModal
           id={open}
