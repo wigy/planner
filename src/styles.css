@@ -1717,17 +1717,27 @@ tr.current td {
   letter-spacing: -0.01em;
   line-height: 1.3;
 }
-.next-card:has(.card-p1) .focus-card {
+.next-entry:has(.card-p1) .focus-card {
   --col: var(--p1);
 }
-.next-card:has(.card-p2) .focus-card {
+.next-entry:has(.card-p2) .focus-card {
   --col: var(--p2);
 }
-.next-card:has(.card-p3) .focus-card {
+.next-entry:has(.card-p3) .focus-card {
   --col: var(--p3);
 }
 .next-card .row {
   margin: 10px 0 0;
+}
+.next-entry + .next-entry {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--frost-deep);
+}
+.next-entry h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
 }
 .icon {
   width: 15px;

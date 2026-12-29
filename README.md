@@ -68,7 +68,8 @@ the addresses in `PLANNER_ALLOWED_EMAILS` can log in.
 - **Today** is the entry page: with ai-meccg configured, notifications on top (the unread
   messages in its admin box, linked to the site, and the unhandled requests once there are more
   than ten; nothing is shown when nothing waits); one card to work on, drawn at random from the most urgent
-  column that has any not blocked (*Another one* draws again from the same column); the day's events from
+  column that has any not blocked (*Another one* draws again from the same column), and
+  in the same box another drawn the same way from each shared board; the day's events from
   the selected calendars, with a line to add one (`12.00 Lunch` lasts an hour, `12.00-12.30
   Call` sets both ends; it goes to the calendar a new event last went to, or the primary one);
   with an exercise feed, the training of this week and the next: what is done this week,

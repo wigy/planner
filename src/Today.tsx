@@ -6,13 +6,14 @@ import { Card } from './Board.tsx'
 import { EventModal } from './EventModal.tsx'
 import { hoursChanged, localDate } from './hours.ts'
 import { useKeys } from './keys.ts'
+import { type Place, placeApi, placeHref, sharedWith } from './places.ts'
 import { TicketModal } from './TicketModal.tsx'
 import { withSaved } from './tickets.ts'
 
 /** The columns a card to work on is drawn from, most urgent first. */
 const OPEN: Column[] = ['p1', 'p2', 'p3', 'p4']
 
-/** The entry page: what waits elsewhere, one card to work on now, today's and tomorrow's calendar, the training still to do, and the news. */
+/** The entry page: what waits elsewhere, one card to work on now from each board, today's and tomorrow's calendar, the training still to do, and the news. */
 export function Today({ me }: { me: Me }) {
   const hour = new Date().getHours()
   const greeting = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
@@ -26,7 +27,7 @@ export function Today({ me }: { me: Me }) {
         {me.exercisesConfigured ? (
           <>
             <div className="today-col">
-              <NextCard me={me} />
+              <NextCards me={me} />
               <DayCalendar offset={0} />
               <DayCalendar offset={1} />
             </div>
@@ -34,7 +35,9 @@ export function Today({ me }: { me: Me }) {
           </>
         ) : (
           <>
-            <NextCard me={me} />
+            <div className="today-col">
+              <NextCards me={me} />
+            </div>
             <div className="today-col">
               <DayCalendar offset={0} />
               <DayCalendar offset={1} />
@@ -139,11 +142,26 @@ function News() {
   )
 }
 
+/** One box with a card from the user's own board, and one from each shared board that has any to work on. */
+function NextCards({ me }: { me: Me }) {
+  return (
+    <section className="today-sheet next-card">
+      <NextCard me={me} place={{ kind: 'user', id: me.id }} />
+      {me.boards.map((b) => (
+        <NextCard key={b.id} me={me} place={{ kind: 'shared', id: b.id }} sharedWith={sharedWith(me, b)} />
+      ))}
+    </section>
+  )
+}
+
 /**
  * A random card, not blocked, from the most urgent column that has any. Drawn once when the page opens,
  * so it stays put while it is worked on; "Another one" draws again from the same column.
+ * A shared board shows nothing when it has no card to draw, and leaves the keys to the user's own board.
  */
-function NextCard({ me }: { me: Me }) {
+function NextCard({ me, place, sharedWith }: { me: Me; place: Place; sharedWith?: string }) {
+  const base = placeApi(place)
+  const shared = place.kind === 'shared'
   const [tickets, setTickets] = useState<Ticket[] | null>(null)
   const [labels, setLabels] = useState<Label[]>([])
   const [pick, setPick] = useState<number | null>(null)
@@ -151,14 +169,14 @@ function NextCard({ me }: { me: Me }) {
   const [error, setError] = useState('')
 
   useEffect(() => {
-    Promise.all([api.get<Ticket[]>(`/api/users/${me.id}/board`), api.get<Label[]>(`/api/users/${me.id}/labels`)]).then(
+    Promise.all([api.get<Ticket[]>(`${base}/board`), api.get<Label[]>(`${base}/labels`)]).then(
       ([t, l]) => {
         setTickets(t)
         setLabels(l)
       },
       (e) => setError(e.message),
     )
-  }, [me.id])
+  }, [base])
 
   // Blocked cards wait on something else, so they are never drawn.
   const workable = useMemo(() => tickets && tickets.filter((t) => !t.blocked), [tickets])
@@ -178,6 +196,7 @@ function NextCard({ me }: { me: Me }) {
   }, [pick, draw])
 
   useKeys((key) => {
+    if (shared) return
     if (key === 'a' && pool.length > 1) {
       draw()
       return true
@@ -190,11 +209,12 @@ function NextCard({ me }: { me: Me }) {
 
   const ticket = tickets?.find((t) => t.id === pick)
   const labelById = useMemo(() => new Map(labels.map((l) => [l.id, l])), [labels])
+  if (shared && pick === null && !error) return null
 
   return (
-    <section className="today-sheet next-card">
+    <div className="next-entry">
       <header className="today-head">
-        <h2>Next up</h2>
+        {shared ? <h3>Shared with {sharedWith}</h3> : <h2>Next up</h2>}
         {col && (
           <span className="muted small">
             one of {pool.length} in <span className={`col-name col-${col}`}>{COLUMN_NAMES[col]}</span>
@@ -222,7 +242,7 @@ function NextCard({ me }: { me: Me }) {
                 Another one
               </button>
             )}
-            <a className="button quiet" href="#/board">
+            <a className="button quiet" href={placeHref('board', me, place)}>
               The board
             </a>
           </div>
@@ -238,7 +258,7 @@ function NextCard({ me }: { me: Me }) {
           onSaved={(t) => setTickets((ts) => ts && withSaved(ts, t))}
         />
       )}
-    </section>
+    </div>
   )
 }
 
